@@ -1,0 +1,464 @@
+const $=s=>document.querySelector(s);
+const money=c=>'R$ '+(c/100).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+const esc=s=>String(s??'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const cents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
+const reais=c=>(c/100).toFixed(2).replace('.',',');
+let view='painel', products=[], customers=[], cart=[], catFilter='Todas', search='';
+async function api(path,opts={}){
+  const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opts});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401 && !path.includes('/auth/')){ showLogin(); throw new Error(d.error||'Faça login'); }
+  if(!r.ok) throw new Error(d.error||'Erro. Tente de novo.');
+  return d;
+}
+const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden');
+  setTimeout(()=>t.classList.add('hidden'),3200); }
+function modal(html){ $('#sheet').innerHTML=html; $('#modal').classList.remove('hidden'); }
+function closeModal(){ $('#modal').classList.add('hidden'); }
+$('#modal').addEventListener('click',e=>{ if(e.target.id==='modal') closeModal(); });
+const ghostSrc='data:image/png;base64,'+(window.GHOST_B64||'');
+['loginGhost','headGhost','headGhost2'].forEach(id=>{ const el=document.getElementById(id); if(el) el.src=ghostSrc; });
+
+let passwordSet=false;
+async function showLogin(){
+  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
+  const st=await api('/api/auth/status'); passwordSet=st.passwordSet;
+  $('#loginHint').textContent=passwordSet
+    ? 'Digite a senha da adega para entrar no gestor.'
+    : 'Primeiro acesso: crie a senha da adega. É ela que protege o estoque, as vendas e o fiado.';
+  $('#loginBtn').textContent=passwordSet?'Entrar':'Criar senha e entrar';
+  $('#loginPw2').classList.toggle('hidden',passwordSet);
+  $('#loginErr').textContent='';
+}
+$('#loginBtn').onclick=async()=>{
+  const pw=$('#loginPw').value;
+  try{
+    if(!passwordSet){
+      if(pw.length<4) throw new Error('Crie uma senha com pelo menos 4 caracteres.');
+      if(pw!==$('#loginPw2').value) throw new Error('As senhas não são iguais. Confira e tente de novo.');
+      await post('/api/auth/setup',{password:pw});
+      toast('Senha criada! Guarde bem essa senha.');
+    } else await post('/api/auth/login',{password:pw});
+    $('#loginPw').value=''; $('#loginPw2').value='';
+    startApp();
+  }catch(e){ $('#loginErr').textContent=e.message; }
+};
+$('#loginPw').addEventListener('keydown',e=>{ if(e.key==='Enter') $('#loginBtn').click(); });
+
+async function startApp(){
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  await loadBase(); go('painel');
+}
+async function loadBase(){
+  const [p,c]=await Promise.all([api('/api/products'),api('/api/customers')]);
+  products=p.products; customers=c.customers;
+}
+function go(v){
+  view=v;
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  ({painel:renderPainel,vender:renderVender,estoque:renderEstoque,comandas:renderComandas,fiado:renderFiado,mais:renderMais}[v])();
+  window.scrollTo(0,0);
+}
+document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.v));
+
+async function renderPainel(){
+  const d=await api('/api/dashboard');
+  $('#view').innerHTML=`
+  <div class="hero"><img class="ghost" src="${ghostSrc}" alt="The Ghost">
+    <div><h2 style="margin:0">Chama geral e vem pra Pânico</h2>
+    <p>Rua Thomaz Cardoso, 445 - Boituva/SP • @panico_mil_grau<br>Sex e sáb até 03h</p></div></div>
+  <div class="grid">
+    <div class="card"><div class="label">Vendido hoje</div><div class="value yellow">${money(d.salesToday)}</div><div class="label">${d.salesTodayCount} venda(s)</div></div>
+    <div class="card"><div class="label">Vendido no mês</div><div class="value">${money(d.salesMonth)}</div></div>
+    <div class="card"><div class="label">Vendido total</div><div class="value pink">${money(d.salesTotal)}</div><div class="label">${d.unitsSold} itens vendidos</div></div>
+    <div class="card"><div class="label">Valor em estoque</div><div class="value green">${money(d.stockValue)}</div><div class="label">${d.products} produtos • ${d.stockUnits} itens</div></div>
+    <div class="card"><div class="label">Lucro estimado</div><div class="value green">${money(d.profit)}</div><div class="label">Margem ${d.margin}%</div></div>
+    <div class="card"><div class="label">Ticket médio</div><div class="value">${money(d.ticket)}</div></div>
+    <div class="card"><div class="label">Comandas abertas</div><div class="value yellow">${d.openComandas}</div></div>
+    <div class="card"><div class="label">Fiado a receber</div><div class="value pink">${money(d.fiadoPending)}</div><div class="label">${d.debtors} cliente(s) devendo</div></div>
+  </div>
+  <button class="btn primary" onclick="go('vender')">Vender agora</button>
+  ${d.top.length?`<h3>Mais vendidos</h3>${d.top.map(t=>`<div class="list-item"><div class="grow"><div class="t">${esc(t.name)}</div><div class="s">${t.qty} un</div></div><b>${money(t.total)}</b></div>`).join('')}`:''}
+  <h3>Alertas de reposição</h3>
+  ${d.lowStock.length?d.lowStock.map(p=>`<div class="list-item">${p.photo?`<img src="${p.photo}">`:''}<div class="grow"><div class="t">${esc(p.name)}</div><div class="s">Estoque ${p.stock} • mínimo ${p.min_stock}</div></div><span class="badge">Repor</span></div>`).join('')
+    :'<p class="empty">Nenhum produto no limite. Estoque tranquilo.</p>'}`;
+}
+function filtered(){
+  return products.filter(p=>(catFilter==='Todas'||p.category===catFilter) &&
+    p.name.toLowerCase().includes(search.toLowerCase()));
+}
+function chips(){
+  const cats=['Todas',...new Set(products.map(p=>p.category))];
+  return `<div class="chips">${cats.map(c=>`<button class="chip ${c===catFilter?'on':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('')}</div>`;
+}
+window.setCat=c=>{catFilter=c; go(view);};
+window.setSearch=v=>{search=v; const el=$('#search'); const pos=el.selectionStart; go(view);
+  const n=$('#search'); n.focus(); n.setSelectionRange(pos,pos);};
+const searchBox=`<input id="search" class="search" placeholder="Buscar produto..." value="" oninput="setSearch(this.value)">`;
+
+function renderVender(){
+  const total=cart.reduce((a,i)=>a+i.qty*i.price_cents,0);
+  $('#view').innerHTML=`<h2>Vender no balcão</h2>${searchBox.replace('value=""',`value="${esc(search)}"`)}${chips()}
+  <div class="prod-grid">${filtered().map(p=>`
+    <button class="prod" onclick="addCart(${p.id})">
+      ${p.photo?`<img src="${p.photo}" alt="">`:''}
+      <div class="nome">${esc(p.name)}</div><div class="preco">${money(p.price_cents)}</div>
+      <div class="est">Estoque: ${p.stock}</div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}</div>
+  ${cart.length?`<div class="cartbar"><b>Pedido: ${money(total)}</b>
+    ${cart.map((i,x)=>`<div class="row" style="margin-top:8px"><span style="flex:2">${esc(i.name)} x${i.qty}</span>
+      <button class="btn small" onclick="cartQty(${x},-1)">−</button>
+      <button class="btn small" onclick="cartQty(${x},1)">+</button>
+      <b>${money(i.qty*i.price_cents)}</b></div>`).join('')}
+    <button class="btn yellow" onclick="checkout()">Fechar venda • ${money(total)}</button></div>`:''}`;
+}
+window.addCart=id=>{
+  const p=products.find(x=>x.id===id);
+  const ex=cart.find(x=>x.id===id);
+  if(ex){ if(ex.qty>=p.stock) return toast('Sem estoque suficiente de '+p.name); ex.qty++; }
+  else { if(p.stock<1) return toast(p.name+' está sem estoque'); cart.push({id:p.id,name:p.name,price_cents:p.price_cents,qty:1}); }
+  renderVender();
+};
+window.cartQty=(x,d)=>{ cart[x].qty+=d; if(cart[x].qty<1) cart.splice(x,1); renderVender(); };
+window.checkout=()=>{
+  const total=cart.reduce((a,i)=>a+i.qty*i.price_cents,0);
+  modal(`<h2>Fechar venda • ${money(total)}</h2>
+  <label>Como o cliente vai pagar?
+    <select id="pay" onchange="document.getElementById('fiadoBox').classList.toggle('hidden',this.value!=='fiado')">
+      <option value="dinheiro">Dinheiro</option><option value="pix">Pix</option>
+      <option value="cartao">Cartão</option><option value="fiado">Fiado</option></select></label>
+  <div id="fiadoBox" class="hidden"><label>Cliente do fiado
+    <select id="cust">${customers.map(c=>`<option value="${c.id}">${esc(c.name)} (deve ${money(c.balance)})</option>`).join('')}</select></label>
+    ${customers.length?'':'<p class="err">Cadastre o cliente na aba Fiado primeiro.</p>'}</div>
+  <button class="btn primary" onclick="confirmSale()">Confirmar venda</button>
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.confirmSale=async()=>{
+  const payment=$('#pay').value;
+  try{
+    const r=await post('/api/sales',{items:cart.map(i=>({product_id:i.id,qty:i.qty})),payment,
+      customer_id:payment==='fiado'?+$('#cust').value:null});
+    cart=[]; closeModal(); await loadBase();
+    toast('Venda de '+money(r.total)+' registrada!'); go('painel');
+  }catch(e){ toast(e.message); }
+};
+
+function renderEstoque(){
+  $('#view').innerHTML=`<h2>Estoque</h2>${searchBox.replace('value=""',`value="${esc(search)}"`)}${chips()}
+  <button class="btn primary" style="margin-bottom:12px" onclick="editProduct()">+ Cadastrar produto</button>
+  ${filtered().map(p=>`<button class="list-item" onclick="editProduct(${p.id})">
+    ${p.photo?`<img src="${p.photo}" alt="">`:''}
+    <div class="grow"><div class="t">${esc(p.name)}</div>
+    <div class="s">${esc(p.category)} • custo ${money(p.cost_cents)}</div></div>
+    <div style="text-align:right"><b style="color:var(--yellow)">${money(p.price_cents)}</b>
+    <div class="s">Estoque ${p.stock}</div></div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}
+  <button class="btn" onclick="showMovements()">Histórico de movimentações</button>`;
+}
+let photoData='';
+window.editProduct=id=>{
+  const p=products.find(x=>x.id===id)||{name:'',category:'Cerveja',price_cents:0,cost_cents:0,stock:0,min_stock:5,unit:'un',barcode:'',photo:''};
+  photoData='';
+  modal(`<h2>${id?'Editar produto':'Novo produto'}</h2>
+  ${p.photo?`<img src="${p.photo}" style="width:120px;height:120px;object-fit:contain;background:#fff;border-radius:14px">`:''}
+  <label>Foto do produto<input type="file" accept="image/*" onchange="pickPhoto(this)"></label>
+  <label>Nome<input id="f_name" value="${esc(p.name)}"></label>
+  <div class="row"><label>Categoria<input id="f_cat" value="${esc(p.category)}"></label>
+  <label>Unidade<input id="f_unit" value="${esc(p.unit)}"></label></div>
+  <div class="row"><label>Preço de venda (R$)<input id="f_price" inputmode="decimal" value="${reais(p.price_cents)}"></label>
+  <label>Custo (R$)<input id="f_cost" inputmode="decimal" value="${reais(p.cost_cents)}"></label></div>
+  <div class="row"><label>Estoque<input id="f_stock" type="number" value="${p.stock}"></label>
+  <label>Estoque mínimo<input id="f_min" type="number" value="${p.min_stock}"></label></div>
+  <label>Código de barras<input id="f_bar" value="${esc(p.barcode)}"></label>
+  <button class="btn primary" onclick="saveProduct(${id||0})">Salvar produto</button>
+  ${id?`<h3>Ajustar estoque</h3><div class="row">
+    <button class="btn small" onclick="adjustStock(${id},'entrada')">+ Entrada</button>
+    <button class="btn small" onclick="adjustStock(${id},'saida')">− Saída</button>
+    <button class="btn small" onclick="adjustStock(${id},'contagem')">Contagem</button></div>
+  <button class="btn danger" onclick="deleteProduct(${id})">Remover produto</button>`:''}
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.pickPhoto=input=>{
+  const file=input.files[0]; if(!file) return;
+  const img=new Image();
+  img.onload=()=>{
+    const c=document.createElement('canvas'); const s=Math.min(1,480/Math.max(img.width,img.height));
+    c.width=img.width*s; c.height=img.height*s;
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    photoData=c.toDataURL('image/jpeg',0.75); toast('Foto pronta. Toque em Salvar.');
+  };
+  img.src=URL.createObjectURL(file);
+};
+window.saveProduct=async id=>{
+  try{
+    await post('/api/products',{id:id||undefined,name:$('#f_name').value.trim(),category:$('#f_cat').value.trim(),
+      unit:$('#f_unit').value.trim(),price_cents:cents($('#f_price').value),cost_cents:cents($('#f_cost').value),
+      stock:+$('#f_stock').value||0,min_stock:+$('#f_min').value||0,barcode:$('#f_bar').value.trim(),photo:photoData});
+    closeModal(); await loadBase(); toast('Produto salvo!'); renderEstoque();
+  }catch(e){ toast(e.message); }
+};
+window.adjustStock=async(id,type)=>{
+  const label={entrada:'Quantas unidades entraram?',saida:'Quantas unidades saíram?',contagem:'Quantos tem de verdade na prateleira?'}[type];
+  const v=prompt(label); if(v===null) return;
+  try{ await post('/api/stock/adjust',{id,type,qty:+v||0}); closeModal(); await loadBase();
+    toast('Estoque ajustado!'); renderEstoque(); }catch(e){ toast(e.message); }
+};
+window.deleteProduct=async id=>{
+  if(!confirm('Remover este produto do estoque?')) return;
+  await post('/api/products/delete',{id}); closeModal(); await loadBase(); renderEstoque();
+};
+window.showMovements=async()=>{
+  const d=await api('/api/movements');
+  modal(`<h2>Movimentações de estoque</h2>${d.movements.map(m=>`
+    <div class="list-item"><div class="grow"><div class="t">${esc(m.name||'Produto')}</div>
+    <div class="s">${esc(m.type)} • ${m.qty>0?'+':''}${m.qty} • ficou ${m.stock_after} • ${esc(m.notes||'')}</div></div></div>`).join('')
+    ||'<p class="empty">Sem movimentações.</p>'}
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+
+async function renderComandas(){
+  const d=await api('/api/comandas');
+  $('#view').innerHTML=`<h2>Comandas</h2>
+  <button class="btn primary" style="margin-bottom:12px" onclick="newComanda()">+ Abrir comanda</button>
+  ${d.comandas.map(c=>`<button class="list-item" onclick="openComanda(${c.id})">
+    <div class="grow"><div class="t">${esc(c.name)} ${c.status==='aberta'?'<span class="badge yellow">Aberta</span>':'<span class="badge">'+esc(c.status)+'</span>'}</div>
+    <div class="s">${c.items.length} item(ns)${c.customer_name?' • '+esc(c.customer_name):''}</div></div>
+    <b style="color:var(--yellow)">${money(c.total)}</b></button>`).join('')
+    ||'<p class="empty">Nenhuma comanda ainda. Toque em Abrir comanda.</p>'}`;
+  window._comandas=d.comandas;
+}
+window.newComanda=()=>{
+  modal(`<h2>Abrir comanda</h2>
+  <label>Nome (cliente ou mesa)<input id="c_name" placeholder="Ex.: Mesa 3 ou João"></label>
+  <label>Cliente do fiado (opcional)<select id="c_cust"><option value="">Nenhum</option>
+    ${customers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+  <button class="btn primary" onclick="createComanda()">Abrir</button>
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.createComanda=async()=>{
+  try{ await post('/api/comandas',{name:$('#c_name').value.trim(),
+    customer_id:$('#c_cust').value?+$('#c_cust').value:null});
+    closeModal(); renderComandas(); }catch(e){ toast(e.message); }
+};
+window.openComanda=id=>{
+  const c=window._comandas.find(x=>x.id===id);
+  const aberta=c.status==='aberta';
+  modal(`<h2>Comanda: ${esc(c.name)}</h2>
+  ${c.items.map(i=>`<div class="list-item"><div class="grow"><div class="t">${esc(i.name)} x${i.qty}</div></div>
+    <b>${money(i.qty*i.price_cents)}</b>
+    ${aberta?`<button class="btn small danger" onclick="removeComandaItem(${i.id},${id})">Tirar</button>`:''}</div>`).join('')
+    ||'<p class="empty">Sem itens ainda.</p>'}
+  <h3>Total: ${money(c.total)}</h3>
+  ${aberta?`<label>Adicionar produto<select id="ci_prod">
+      ${products.map(p=>`<option value="${p.id}">${esc(p.name)} — ${money(p.price_cents)} (estoque ${p.stock})</option>`).join('')}</select></label>
+    <button class="btn yellow" onclick="addComandaItem(${id})">Adicionar na comanda</button>
+    <label>Fechar cobrando como?<select id="ci_pay">
+      <option value="dinheiro">Dinheiro</option><option value="pix">Pix</option>
+      <option value="cartao">Cartão</option><option value="fiado">Fiado</option></select></label>
+    <button class="btn primary" onclick="closeComanda(${id})">Fechar comanda • ${money(c.total)}</button>
+    <button class="btn danger" onclick="cancelComanda(${id})">Cancelar comanda</button>`:''}
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.addComandaItem=async id=>{
+  try{ await post('/api/comandas/item',{comanda_id:id,product_id:+$('#ci_prod').value,qty:1});
+    await renderComandas(); openComanda(id); }catch(e){ toast(e.message); }
+};
+window.removeComandaItem=async(itemId,comandaId)=>{
+  await post('/api/comandas/item-remove',{id:itemId});
+  await renderComandas(); openComanda(comandaId);
+};
+window.closeComanda=async id=>{
+  try{ const r=await post('/api/comandas/close',{id,payment:$('#ci_pay').value});
+    closeModal(); await loadBase(); toast('Comanda fechada: '+money(r.total)); renderComandas();
+  }catch(e){ toast(e.message); }
+};
+window.cancelComanda=async id=>{
+  if(!confirm('Cancelar esta comanda?')) return;
+  await post('/api/comandas/cancel',{id}); closeModal(); renderComandas();
+};
+
+async function renderFiado(){
+  await loadBase();
+  $('#view').innerHTML=`<h2>Fiado</h2>
+  <button class="btn primary" style="margin-bottom:12px" onclick="editCustomer()">+ Cadastrar cliente</button>
+  ${customers.map(c=>`<button class="list-item" onclick="customerDetail(${c.id})">
+    <div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${esc(c.phone||'Sem telefone')}</div></div>
+    <b style="color:${c.balance>0?'var(--pink)':'var(--green)'}">${c.balance>0?'Deve '+money(c.balance):'Em dia'}</b>
+    </button>`).join('')||'<p class="empty">Nenhum cliente cadastrado ainda.</p>'}`;
+}
+window.editCustomer=id=>{
+  const c=customers.find(x=>x.id===id)||{name:'',phone:'',notes:''};
+  modal(`<h2>${id?'Editar cliente':'Novo cliente'}</h2>
+  <label>Nome<input id="cu_name" value="${esc(c.name)}"></label>
+  <label>Telefone / WhatsApp<input id="cu_phone" value="${esc(c.phone||'')}" inputmode="tel"></label>
+  <label>Observação<input id="cu_notes" value="${esc(c.notes||'')}"></label>
+  <button class="btn primary" onclick="saveCustomer(${id||0})">Salvar cliente</button>
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.saveCustomer=async id=>{
+  try{ await post('/api/customers',{id:id||undefined,name:$('#cu_name').value.trim(),
+    phone:$('#cu_phone').value.trim(),notes:$('#cu_notes').value.trim()});
+    closeModal(); renderFiado(); }catch(e){ toast(e.message); }
+};
+window.customerDetail=async id=>{
+  const d=await api('/api/customers/detail?id='+id);
+  const c=d.customer;
+  modal(`<h2>${esc(c.name)}</h2>
+  <p class="hint" style="margin:0">${esc(c.phone||'')}</p>
+  <div class="card" style="margin-top:12px"><div class="label">Saldo devedor</div>
+    <div class="value pink">${money(c.balance)}</div></div>
+  <label>Registrar pagamento (R$)<input id="pay_val" inputmode="decimal" placeholder="Ex.: 50,00"></label>
+  <button class="btn primary" onclick="fiadoPayment(${id})">Registrar pagamento</button>
+  <button class="btn" onclick="editCustomer(${id})">Editar cliente</button>
+  <h3>Compras no fiado</h3>
+  ${d.sales.map(s=>`<div class="list-item"><div class="grow">
+    <div class="t">${s.items.map(i=>esc(i.name)+' x'+i.qty).join(', ')}</div>
+    <div class="s">${new Date(s.created_at).toLocaleString('pt-BR')}</div></div>
+    <b>${money(s.total_cents)}</b></div>`).join('')||'<p class="empty">Nenhuma compra no fiado.</p>'}
+  <h3>Pagamentos</h3>
+  ${d.payments.map(p=>`<div class="list-item"><div class="grow">
+    <div class="t">${money(p.amount_cents)}</div>
+    <div class="s">${new Date(p.created_at).toLocaleString('pt-BR')} ${esc(p.notes||'')}</div></div></div>`).join('')
+    ||'<p class="empty">Nenhum pagamento ainda.</p>'}
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.fiadoPayment=async id=>{
+  try{ const r=await post('/api/fiado/payment',{customer_id:id,amount_cents:cents($('#pay_val').value)});
+    toast('Pagamento registrado. Saldo: '+money(r.balance));
+    await loadBase(); customerDetail(id); }catch(e){ toast(e.message); }
+};
+
+function renderMais(){
+  $('#view').innerHTML=`<h2>Mais</h2>
+  <button class="btn" onclick="showReport(7)">Relatórios</button>
+  <button class="btn" onclick="showCash()">Fechamento de caixa</button>
+  <button class="btn" onclick="showSales()">Vendas recentes</button>
+  <button class="btn" onclick="exportMenu()">Exportar backup (CSV)</button>
+  <button class="btn" onclick="showSettings()">Configurações da loja</button>
+  <button class="btn" onclick="changePassword()">Trocar a senha</button>
+  <button class="btn danger" onclick="logout()">Sair</button>
+  <p class="addr" style="text-align:center">Adega Pânico Mil Grau<br>Rua Thomaz Cardoso, 445 - Boituva/SP • @panico_mil_grau</p>`;
+}
+window.logout=async()=>{ await post('/api/auth/logout'); showLogin(); };
+window.changePassword=()=>{
+  modal(`<h2>Trocar a senha</h2>
+  <label>Senha atual<input id="pw_cur" type="password"></label>
+  <label>Nova senha<input id="pw_new" type="password"></label>
+  <label>Repita a nova senha<input id="pw_new2" type="password"></label>
+  <button class="btn primary" onclick="savePassword()">Trocar senha</button>
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.savePassword=async()=>{
+  if($('#pw_new').value!==$('#pw_new2').value) return toast('As senhas novas não são iguais.');
+  try{ await post('/api/auth/change-password',{current:$('#pw_cur').value,password:$('#pw_new').value});
+    closeModal(); toast('Senha trocada!'); }catch(e){ toast(e.message); }
+};
+window.showSettings=async()=>{
+  const s=await api('/api/settings');
+  modal(`<h2>Configurações da loja</h2>
+  <label>Nome da adega<input id="s_name" value="${esc(s.storeName)}"></label>
+  <label>Endereço<input id="s_addr" value="${esc(s.address)}"></label>
+  <label>Telefone<input id="s_phone" value="${esc(s.phone)}"></label>
+  <label>Responsável<input id="s_owner" value="${esc(s.ownerName)}"></label>
+  <label>Instagram<input id="s_insta" value="${esc(s.instagram)}"></label>
+  <button class="btn primary" onclick="saveSettings()">Salvar</button>
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.saveSettings=async()=>{
+  await post('/api/settings',{storeName:$('#s_name').value,address:$('#s_addr').value,
+    phone:$('#s_phone').value,ownerName:$('#s_owner').value,instagram:$('#s_insta').value});
+  closeModal(); toast('Configurações salvas!');
+};
+window.showReport=async days=>{
+  const r=await api('/api/report?days='+days);
+  const max=Math.max(1,...Object.values(r.byDay));
+  const payName={dinheiro:'Dinheiro',pix:'Pix',cartao:'Cartão',fiado:'Fiado'};
+  $('#view').innerHTML=`<h2>Relatórios</h2>
+  <div class="row"><button class="btn ${days===7?'yellow':''}" onclick="showReport(7)">7 dias</button>
+  <button class="btn ${days===30?'yellow':''}" onclick="showReport(30)">30 dias</button></div>
+  <div class="grid" style="margin-top:12px">
+    <div class="card"><div class="label">Vendas no período</div><div class="value yellow">${money(r.total)}</div><div class="label">${r.count} venda(s)</div></div>
+    <div class="card"><div class="label">Lucro estimado</div><div class="value green">${money(r.profit)}</div><div class="label">Margem ${r.margin}% • ticket ${money(r.ticket)}</div></div>
+  </div>
+  <h3>Vendas por dia</h3>
+  ${Object.entries(r.byDay).map(([d,v])=>`<div class="bar-row"><span class="d">${d.slice(8)}/${d.slice(5,7)}</span>
+    <div class="bar" style="width:${Math.round(v/max*55)}%"></div><b>${money(v)}</b></div>`).join('')}
+  <h3>Por forma de pagamento</h3>
+  ${Object.entries(r.byPay).map(([k,v])=>`<div class="list-item"><div class="grow"><div class="t">${payName[k]||k}</div></div><b>${money(v)}</b></div>`).join('')||'<p class="empty">Sem vendas no período.</p>'}
+  <h3>Por categoria</h3>
+  ${r.byCat.map(c=>`<div class="list-item"><div class="grow"><div class="t">${esc(c.category)}</div><div class="s">${c.qty} itens</div></div><b>${money(c.total)}</b></div>`).join('')||'<p class="empty">Sem vendas no período.</p>'}
+  <h3>Mais lucrativos</h3>
+  ${r.topProfit.map(c=>`<div class="list-item"><div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${c.qty} un • vendeu ${money(c.total)}</div></div><b style="color:var(--green)">${money(c.profit)}</b></div>`).join('')||'<p class="empty">Sem vendas no período.</p>'}
+  <button class="btn" onclick="go('mais')">Voltar</button>`;
+};
+window.showCash=async()=>{
+  const [cs,cl]=await Promise.all([api('/api/cash'),api('/api/cash/closings')]);
+  const payName={dinheiro:'Dinheiro',pix:'Pix',cartao:'Cartão',fiado:'Fiado (a receber)'};
+  $('#view').innerHTML=`<h2>Fechamento de caixa</h2>
+  <div class="card"><div class="label">Esperado no caixa desde o último fechamento</div>
+  <div class="value yellow">${money(cs.expected)}</div>
+  <div class="label">Pagamentos de fiado recebidos: ${money(cs.fiadoPaid)}</div></div>
+  ${Object.entries(cs.byPay).map(([k,v])=>`<div class="list-item"><div class="grow"><div class="t">${payName[k]||k}</div></div><b>${money(v)}</b></div>`).join('')}
+  <label>Quanto você contou de verdade? (R$)<input id="cash_counted" inputmode="decimal" placeholder="Ex.: 350,00"></label>
+  <button class="btn primary" onclick="closeCash()">Fechar o caixa</button>
+  <h3>Fechamentos anteriores</h3>
+  ${cl.closings.map(c=>`<div class="list-item"><div class="grow">
+    <div class="t">${new Date(c.created_at).toLocaleString('pt-BR')}</div>
+    <div class="s">Esperado ${money(c.expected_cents)} • contado ${money(c.counted_cents)}</div></div>
+    <b style="color:${c.diff_cents===0?'var(--green)':'var(--red)'}">${c.diff_cents>0?'+':''}${money(c.diff_cents)}</b></div>`).join('')
+    ||'<p class="empty">Nenhum fechamento ainda.</p>'}
+  <button class="btn" onclick="go('mais')">Voltar</button>`;
+};
+window.closeCash=async()=>{
+  try{ const r=await post('/api/cash/close',{counted_cents:cents($('#cash_counted').value)});
+    toast('Caixa fechado. Diferença: '+money(r.diff)); showCash(); }catch(e){ toast(e.message); }
+};
+window.showSales=async()=>{
+  const d=await api('/api/sales');
+  const payName={dinheiro:'Dinheiro',pix:'Pix',cartao:'Cartão',fiado:'Fiado'};
+  $('#view').innerHTML=`<h2>Vendas recentes</h2>
+  ${d.sales.map(s=>`<div class="list-item"><div class="grow">
+    <div class="t">${s.items.map(i=>esc(i.name)+' x'+i.qty).join(', ')}</div>
+    <div class="s">${new Date(s.created_at).toLocaleString('pt-BR')} • ${payName[s.payment]||s.payment}${s.customer_name?' • '+esc(s.customer_name):''}</div></div>
+    <div style="text-align:right"><b>${money(s.total_cents)}</b><br>
+    <button class="btn small danger" onclick="deleteSale(${s.id})">Cancelar</button></div></div>`).join('')
+    ||'<p class="empty">Nenhuma venda ainda.</p>'}
+  <button class="btn" onclick="go('mais')">Voltar</button>`;
+};
+window.deleteSale=async id=>{
+  if(!confirm('Cancelar esta venda? Os itens voltam pro estoque.')) return;
+  await post('/api/sales/delete',{id}); await loadBase(); showSales();
+};
+function downloadCsv(name,rows){
+  const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
+  a.download=name; a.click(); URL.revokeObjectURL(a.href);
+}
+window.exportMenu=async()=>{
+  const d=await api('/api/export');
+  window._export=d;
+  modal(`<h2>Exportar backup (CSV)</h2>
+  <p class="hint">Baixe e guarde esses arquivos. Se um dia precisar, dá pra recuperar os dados por eles.</p>
+  <button class="btn yellow" onclick="exportCsv('estoque')">Estoque (${d.products.length} produtos)</button>
+  <button class="btn yellow" onclick="exportCsv('vendas')">Vendas (${d.sales.length})</button>
+  <button class="btn yellow" onclick="exportCsv('fiado')">Fiado (${d.customers.length} clientes)</button>
+  <button class="btn" onclick="closeModal()">Voltar</button>`);
+};
+window.exportCsv=kind=>{
+  const d=window._export;
+  if(kind==='estoque') downloadCsv('estoque-panico.csv',
+    [['produto','categoria','preco','custo','estoque','estoque_minimo'],
+     ...d.products.map(p=>[p.name,p.category,reais(p.price_cents),reais(p.cost_cents),p.stock,p.min_stock])]);
+  if(kind==='vendas') downloadCsv('vendas-panico.csv',
+    [['data','pagamento','total','itens'],
+     ...d.sales.map(s=>[s.created_at,s.payment,reais(s.total_cents),s.items.map(i=>i.name+' x'+i.qty).join(', ')])]);
+  if(kind==='fiado') downloadCsv('fiado-panico.csv',
+    [['cliente','telefone','saldo_devedor'],
+     ...d.customers.map(c=>[c.name,c.phone,reais(c.balance)])]);
+  toast('Arquivo baixado!');
+};
+
+(async()=>{
+  const st=await api('/api/auth/status');
+  if(st.authed) startApp(); else showLogin();
+})();

@@ -1,0 +1,8 @@
+{
+  "name": "gestor-panico-mil-grau",
+  "version": "1.0.0",
+  "description": "Gestor da Adega Pânico Mil Grau (Boituva/SP) - estoque, vendas, comandas e fiado",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22" }
+}

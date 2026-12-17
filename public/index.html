@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0614">
+<title>Gestor — Adega Pânico Mil Grau</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <div class="login-card">
+    <img id="loginGhost" class="ghost big" alt="The Ghost — logo da Pânico">
+    <h1 class="brand">PÂNICO</h1>
+    <p class="sub">ADEGA E TABACARIA</p>
+    <p class="tags">WHISKY • CARVÃO • GELO • GIN</p>
+    <p id="loginHint" class="hint"></p>
+    <input id="loginPw" type="password" inputmode="text" autocomplete="current-password" placeholder="Senha da adega">
+    <input id="loginPw2" type="password" class="hidden" placeholder="Repita a senha">
+    <button id="loginBtn" class="btn primary big-btn"></button>
+    <p id="loginErr" class="err"></p>
+    <p class="addr">Rua Thomaz Cardoso, 445 - Boituva/SP<br>@panico_mil_grau</p>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <img id="headGhost" class="ghost" alt="The Ghost">
+    <div class="head-mid">
+      <h1 class="brand small">PÂNICO</h1>
+      <p class="sub">ADEGA E TABACARIA</p>
+      <p class="tags">WHISKY • CARVÃO • GELO • GIN</p>
+    </div>
+    <img id="headGhost2" class="ghost" alt="The Ghost">
+  </header>
+  <main id="view"></main>
+  <nav id="nav">
+    <button data-v="painel">Painel</button>
+    <button data-v="vender">Vender</button>
+    <button data-v="estoque">Estoque</button>
+    <button data-v="comandas">Comandas</button>
+    <button data-v="fiado">Fiado</button>
+    <button data-v="mais">Mais</button>
+  </nav>
+</div>
+<div id="modal" class="modal hidden"><div class="sheet" id="sheet"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/ghost-data.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

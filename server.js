@@ -1,0 +1,408 @@
+// Gestor Adega Pânico Mil Grau — Node sem dependências, SQLite no volume.
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+
+const ROOT = __dirname;
+const PORT = process.env.PORT || 3000;
+const VOLUME = process.env.RAILWAY_VOLUME_MOUNT_PATH || '';
+const DB_PATH = process.env.DB_PATH || process.env.APP_DB_PATH ||
+  (VOLUME ? path.join(VOLUME, 'gestor.db') : path.join(ROOT, 'gestor.db'));
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+const db = new DatabaseSync(DB_PATH);
+db.exec(`
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created_at TEXT);
+CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT,
+ price_cents INTEGER, cost_cents INTEGER, stock INTEGER, min_stock INTEGER, unit TEXT, barcode TEXT,
+ photo_mime TEXT, photo_b64 TEXT, active INTEGER DEFAULT 1, created_at TEXT);
+CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, notes TEXT, active INTEGER DEFAULT 1, created_at TEXT);
+CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, total_cents INTEGER,
+ payment TEXT, customer_id INTEGER, comanda_id INTEGER, notes TEXT);
+CREATE TABLE IF NOT EXISTS sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER, product_id INTEGER,
+ name TEXT, qty INTEGER, price_cents INTEGER, cost_cents INTEGER, category TEXT);
+CREATE TABLE IF NOT EXISTS comandas(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, customer_id INTEGER,
+ status TEXT DEFAULT 'aberta', created_at TEXT, closed_at TEXT, payment TEXT, total_cents INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS comanda_items(id INTEGER PRIMARY KEY AUTOINCREMENT, comanda_id INTEGER, product_id INTEGER,
+ name TEXT, qty INTEGER, price_cents INTEGER);
+CREATE TABLE IF NOT EXISTS fiado_payments(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER,
+ amount_cents INTEGER, created_at TEXT, notes TEXT);
+CREATE TABLE IF NOT EXISTS stock_movements(id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER,
+ type TEXT, qty INTEGER, stock_after INTEGER, created_at TEXT, notes TEXT);
+CREATE TABLE IF NOT EXISTS cash_closings(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT,
+ period_start TEXT, expected_cents INTEGER, counted_cents INTEGER, diff_cents INTEGER, notes TEXT);
+`);
+const now = () => new Date().toISOString();
+const getSet = k => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? r.value : ''; };
+const setSet = (k, v) => db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v ?? ''));
+
+// Seed somente com banco vazio: redeploy nunca duplica nem apaga.
+function seed() {
+  const n = db.prepare('SELECT COUNT(*) c FROM products').get().c;
+  if (!getSet('storeName')) {
+    setSet('storeName', 'Adega Pânico Mil Grau');
+    setSet('address', 'Rua Thomaz Cardoso, 445 - Boituva/SP');
+    setSet('instagram', '@panico_mil_grau');
+    setSet('phone', ''); setSet('ownerName', '');
+  }
+  if (n > 0) return;
+  const seedData = JSON.parse(fs.readFileSync(path.join(ROOT, 'seed-data.json'), 'utf8'));
+  const ins = db.prepare(`INSERT INTO products(name,category,price_cents,cost_cents,stock,min_stock,unit,barcode,photo_mime,photo_b64,active,created_at)
+    VALUES(?,?,?,?,?,?,?,'',?,?,1,?)`);
+  const mov = db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)');
+  let brahmaId = null;
+  for (const p of seedData.products) {
+    const r = ins.run(p.name, p.category, p.price_cents, p.cost_cents, p.stock, p.min_stock, p.unit, p.photo_mime, p.photo_b64, now());
+    mov.run(r.lastInsertRowid, 'entrada', p.stock, p.stock, now(), 'Estoque inicial migrado');
+    if (p.name.startsWith('Brahma Duplo Malte')) brahmaId = r.lastInsertRowid;
+  }
+  // Venda já registrada no gestor anterior (estoque 95 já descontado no CSV).
+  const s = db.prepare('INSERT INTO sales(created_at,total_cents,payment,customer_id,comanda_id,notes) VALUES(?,?,?,?,NULL,?)')
+    .run('2026-12-09T02:17:58.228Z', 399, 'dinheiro', null, 'Venda migrada do gestor anterior');
+  db.prepare('INSERT INTO sale_items(sale_id,product_id,name,qty,price_cents,cost_cents,category) VALUES(?,?,?,?,?,?,?)')
+    .run(s.lastInsertRowid, brahmaId, 'Brahma Duplo Malte Lata 350ml', 1, 399, 289, 'Cerveja');
+  console.log('Seed: 36 produtos migrados');
+}
+seed();
+
+function hashPw(pw, salt) { return crypto.scryptSync(pw, salt, 64).toString('hex'); }
+function checkPw(pw) {
+  const salt = getSet('pw_salt'), hash = getSet('pw_hash');
+  if (!salt || !hash) return false;
+  const a = Buffer.from(hashPw(pw, salt)), b = Buffer.from(hash);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function newSession(res) {
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO sessions(token,created_at) VALUES(?,?)').run(token, now());
+  res.setHeader('Set-Cookie', `sess=${token}; HttpOnly; Path=/; Max-Age=${60*60*24*30}; SameSite=Lax`);
+}
+function authed(req) {
+  const m = /(?:^|;\s*)sess=([a-f0-9]+)/.exec(req.headers.cookie || '');
+  if (!m) return false;
+  return !!db.prepare('SELECT token FROM sessions WHERE token=?').get(m[1]);
+}
+function send(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+function body(req) {
+  return new Promise((resolve, reject) => {
+    let d = '', size = 0;
+    req.on('data', c => { size += c.length; if (size > 12 * 1024 * 1024) { reject(new Error('grande demais')); req.destroy(); } d += c; });
+    req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch { resolve({}); } });
+    req.on('error', reject);
+  });
+}
+const prodOut = p => ({ id:p.id, name:p.name, category:p.category, price_cents:p.price_cents, cost_cents:p.cost_cents,
+  stock:p.stock, min_stock:p.min_stock, unit:p.unit, barcode:p.barcode || '',
+  photo: p.photo_b64 ? `data:${p.photo_mime || 'image/jpeg'};base64,${p.photo_b64}` : '' });
+function fiadoBalance(cid) {
+  const d = db.prepare("SELECT COALESCE(SUM(total_cents),0) s FROM sales WHERE payment='fiado' AND customer_id=?").get(cid).s;
+  const p = db.prepare('SELECT COALESCE(SUM(amount_cents),0) s FROM fiado_payments WHERE customer_id=?').get(cid).s;
+  return d - p;
+}
+function dashboard() {
+  const today = new Date(); today.setHours(0,0,0,0);
+  const month = new Date(today.getFullYear(), today.getMonth(), 1);
+  const sum = (from) => db.prepare('SELECT COALESCE(SUM(total_cents),0) s, COUNT(*) c FROM sales WHERE created_at>=?').get(from.toISOString());
+  const all = db.prepare('SELECT COALESCE(SUM(total_cents),0) s, COUNT(*) c FROM sales').get();
+  const items = db.prepare('SELECT COALESCE(SUM(qty),0) q, COALESCE(SUM((price_cents-cost_cents)*qty),0) profit FROM sale_items').get();
+  const stock = db.prepare('SELECT COUNT(*) c, COALESCE(SUM(stock),0) units, COALESCE(SUM(stock*price_cents),0) value FROM products WHERE active=1').get();
+  const low = db.prepare('SELECT * FROM products WHERE active=1 AND stock<=min_stock ORDER BY stock ASC LIMIT 20').all().map(prodOut);
+  const open = db.prepare("SELECT COUNT(*) c FROM comandas WHERE status='aberta'").get().c;
+  const debtors = db.prepare('SELECT id FROM customers WHERE active=1').all().map(r => fiadoBalance(r.id)).filter(v => v > 0);
+  const top = db.prepare('SELECT name, SUM(qty) qty, SUM(qty*price_cents) total FROM sale_items GROUP BY name ORDER BY qty DESC LIMIT 5').all();
+  const t = sum(today), mo = sum(month);
+  return { salesToday:t.s, salesTodayCount:t.c, salesMonth:mo.s, salesTotal:all.s, salesCount:all.c,
+    unitsSold:items.q, profit:items.profit, margin: all.s ? Math.round(items.profit/all.s*100) : 0,
+    ticket: all.c ? Math.round(all.s/all.c) : 0, products:stock.c, stockUnits:stock.units, stockValue:stock.value,
+    lowStock:low, openComandas:open, fiadoPending:debtors.reduce((a,b)=>a+b,0), debtors:debtors.length, top };
+}
+function cashSummary() {
+  const last = db.prepare('SELECT * FROM cash_closings ORDER BY id DESC LIMIT 1').get();
+  const from = last ? last.created_at : '1970-01-01';
+  const rows = db.prepare('SELECT payment, COALESCE(SUM(total_cents),0) s, COUNT(*) c FROM sales WHERE created_at>? GROUP BY payment').all(from);
+  const fiadoPaid = db.prepare('SELECT COALESCE(SUM(amount_cents),0) s FROM fiado_payments WHERE created_at>?').get(from).s;
+  const byPay = {}; let expected = fiadoPaid;
+  for (const r of rows) { byPay[r.payment] = r.s; if (r.payment !== 'fiado') expected += r.s; }
+  return { periodStart: last ? last.created_at : null, byPay, fiadoPaid, expected };
+}
+function makeSale(items, payment, customerId, comandaId, notes) {
+  // items: [{product_id, qty}]
+  let total = 0; const lines = [];
+  for (const it of items) {
+    const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(it.product_id);
+    if (!p) throw new Error('Produto não encontrado');
+    const qty = Math.max(1, parseInt(it.qty) || 1);
+    if (p.stock < qty) throw new Error(`Estoque insuficiente: ${p.name} tem ${p.stock}`);
+    total += p.price_cents * qty;
+    lines.push({ p, qty });
+  }
+  if (!lines.length) throw new Error('Nenhum item na venda');
+  if (payment === 'fiado' && !customerId) throw new Error('Escolha o cliente do fiado');
+  const s = db.prepare('INSERT INTO sales(created_at,total_cents,payment,customer_id,comanda_id,notes) VALUES(?,?,?,?,?,?)')
+    .run(now(), total, payment, customerId || null, comandaId || null, notes || '');
+  for (const { p, qty } of lines) {
+    db.prepare('INSERT INTO sale_items(sale_id,product_id,name,qty,price_cents,cost_cents,category) VALUES(?,?,?,?,?,?,?)')
+      .run(s.lastInsertRowid, p.id, p.name, qty, p.price_cents, p.cost_cents, p.category);
+    const after = p.stock - qty;
+    db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, p.id);
+    db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+      .run(p.id, 'saida', -qty, after, now(), 'Venda #' + s.lastInsertRowid);
+  }
+  return { id: s.lastInsertRowid, total };
+}
+
+const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json', '.svg':'image/svg+xml' };
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://x');
+    const pth = url.pathname;
+    if (pth === '/api/health') {
+      const st = db.prepare('SELECT COUNT(*) c, COALESCE(SUM(stock),0) u FROM products WHERE active=1').get();
+      return send(res, 200, { ok:true, app:'gestor-panico-mil-grau', products:st.c, stockUnits:st.u,
+        passwordSet: !!getSet('pw_hash'), dbInVolume: !!VOLUME && DB_PATH.startsWith(VOLUME),
+        dbFile: path.basename(DB_PATH) });
+    }
+    if (pth.startsWith('/api/')) {
+      const b = req.method === 'POST' ? await body(req) : {};
+      if (pth === '/api/auth/status') return send(res, 200, { passwordSet: !!getSet('pw_hash'), authed: authed(req) });
+      if (pth === '/api/auth/setup' && req.method === 'POST') {
+        if (getSet('pw_hash')) return send(res, 400, { error:'Senha já criada. Faça login.' });
+        if (!b.password || b.password.length < 4) return send(res, 400, { error:'Crie uma senha com pelo menos 4 caracteres.' });
+        const salt = crypto.randomBytes(16).toString('hex');
+        setSet('pw_salt', salt); setSet('pw_hash', hashPw(b.password, salt));
+        newSession(res); return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/auth/login' && req.method === 'POST') {
+        if (!checkPw(b.password || '')) return send(res, 401, { error:'Senha errada. Tente de novo.' });
+        newSession(res); return send(res, 200, { ok:true });
+      }
+      if (!authed(req)) return send(res, 401, { error:'Faça login para continuar.' });
+      if (pth === '/api/auth/logout') {
+        const m = /(?:^|;\s*)sess=([a-f0-9]+)/.exec(req.headers.cookie || '');
+        if (m) db.prepare('DELETE FROM sessions WHERE token=?').run(m[1]);
+        res.setHeader('Set-Cookie', 'sess=; HttpOnly; Path=/; Max-Age=0');
+        return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/auth/change-password' && req.method === 'POST') {
+        if (!checkPw(b.current || '')) return send(res, 401, { error:'Senha atual errada.' });
+        if (!b.password || b.password.length < 4) return send(res, 400, { error:'Nova senha com pelo menos 4 caracteres.' });
+        const salt = crypto.randomBytes(16).toString('hex');
+        setSet('pw_salt', salt); setSet('pw_hash', hashPw(b.password, salt));
+        return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/dashboard') return send(res, 200, dashboard());
+      if (pth === '/api/settings') {
+        if (req.method === 'POST') {
+          for (const k of ['storeName','address','phone','ownerName','instagram']) if (k in b) setSet(k, b[k]);
+          return send(res, 200, { ok:true });
+        }
+        return send(res, 200, { storeName:getSet('storeName'), address:getSet('address'), phone:getSet('phone'),
+          ownerName:getSet('ownerName'), instagram:getSet('instagram') });
+      }
+      if (pth === '/api/products') {
+        if (req.method === 'POST') {
+          if (!b.name) return send(res, 400, { error:'Nome do produto é obrigatório.' });
+          let photo_b64 = '', photo_mime = '';
+          if (b.photo && b.photo.includes(',')) { photo_mime = /data:([^;]+)/.exec(b.photo)[1]; photo_b64 = b.photo.split(',')[1]; }
+          if (b.id) {
+            const cur = db.prepare('SELECT * FROM products WHERE id=?').get(b.id);
+            if (!cur) return send(res, 404, { error:'Produto não encontrado.' });
+            db.prepare(`UPDATE products SET name=?,category=?,price_cents=?,cost_cents=?,stock=?,min_stock=?,unit=?,barcode=?,
+              photo_mime=?,photo_b64=? WHERE id=?`).run(b.name, b.category||'Geral', b.price_cents|0, b.cost_cents|0,
+              b.stock|0, b.min_stock|0, b.unit||'un', b.barcode||'',
+              photo_b64 ? photo_mime : cur.photo_mime, photo_b64 || cur.photo_b64, b.id);
+            if ((b.stock|0) !== cur.stock)
+              db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+                .run(b.id,'contagem',(b.stock|0)-cur.stock,b.stock|0,now(),'Edição do produto');
+            return send(res, 200, { ok:true, id:b.id });
+          }
+          const r = db.prepare(`INSERT INTO products(name,category,price_cents,cost_cents,stock,min_stock,unit,barcode,photo_mime,photo_b64,active,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,1,?)`).run(b.name, b.category||'Geral', b.price_cents|0, b.cost_cents|0, b.stock|0,
+            b.min_stock|0, b.unit||'un', b.barcode||'', photo_mime, photo_b64, now());
+          db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+            .run(r.lastInsertRowid,'entrada',b.stock|0,b.stock|0,now(),'Cadastro do produto');
+          return send(res, 200, { ok:true, id:r.lastInsertRowid });
+        }
+        const rows = db.prepare('SELECT * FROM products WHERE active=1 ORDER BY category, name').all();
+        return send(res, 200, { products: rows.map(prodOut), categories:[...new Set(rows.map(r=>r.category))] });
+      }
+      if (pth === '/api/products/delete' && req.method === 'POST') {
+        db.prepare('UPDATE products SET active=0 WHERE id=?').run(b.id);
+        return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/stock/adjust' && req.method === 'POST') {
+        const p = db.prepare('SELECT * FROM products WHERE id=?').get(b.id);
+        if (!p) return send(res, 404, { error:'Produto não encontrado.' });
+        let after;
+        if (b.type === 'contagem') after = Math.max(0, b.qty|0);
+        else if (b.type === 'entrada') after = p.stock + Math.abs(b.qty|0);
+        else after = Math.max(0, p.stock - Math.abs(b.qty|0));
+        db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, b.id);
+        db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+          .run(b.id, b.type, after - p.stock, after, now(), b.notes || '');
+        return send(res, 200, { ok:true, stock:after });
+      }
+      if (pth === '/api/movements') {
+        const rows = db.prepare(`SELECT m.*, p.name FROM stock_movements m LEFT JOIN products p ON p.id=m.product_id
+          ORDER BY m.id DESC LIMIT 50`).all();
+        return send(res, 200, { movements: rows });
+      }
+      if (pth === '/api/sales') {
+        if (req.method === 'POST') {
+          try { return send(res, 200, { ok:true, ...makeSale(b.items||[], b.payment||'dinheiro', b.customer_id, null, b.notes) }); }
+          catch (e) { return send(res, 400, { error:e.message }); }
+        }
+        const sales = db.prepare(`SELECT s.*, c.name customer_name FROM sales s LEFT JOIN customers c ON c.id=s.customer_id
+          ORDER BY s.id DESC LIMIT 100`).all();
+        for (const s of sales) s.items = db.prepare('SELECT * FROM sale_items WHERE sale_id=?').all(s.id);
+        return send(res, 200, { sales });
+      }
+      if (pth === '/api/sales/delete' && req.method === 'POST') {
+        const items = db.prepare('SELECT * FROM sale_items WHERE sale_id=?').all(b.id);
+        for (const it of items) {
+          const p = db.prepare('SELECT * FROM products WHERE id=?').get(it.product_id);
+          if (p) { const after = p.stock + it.qty;
+            db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, p.id);
+            db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+              .run(p.id,'entrada',it.qty,after,now(),'Cancelamento da venda #' + b.id); }
+        }
+        db.prepare('DELETE FROM sale_items WHERE sale_id=?').run(b.id);
+        db.prepare('DELETE FROM sales WHERE id=?').run(b.id);
+        return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/customers') {
+        if (req.method === 'POST') {
+          if (!b.name) return send(res, 400, { error:'Nome do cliente é obrigatório.' });
+          if (b.id) { db.prepare('UPDATE customers SET name=?,phone=?,notes=? WHERE id=?').run(b.name,b.phone||'',b.notes||'',b.id);
+            return send(res, 200, { ok:true, id:b.id }); }
+          const r = db.prepare('INSERT INTO customers(name,phone,notes,active,created_at) VALUES(?,?,?,1,?)')
+            .run(b.name, b.phone||'', b.notes||'', now());
+          return send(res, 200, { ok:true, id:r.lastInsertRowid });
+        }
+        const rows = db.prepare('SELECT * FROM customers WHERE active=1 ORDER BY name').all()
+          .map(c => ({ ...c, balance: fiadoBalance(c.id) }));
+        return send(res, 200, { customers: rows });
+      }
+      if (pth === '/api/customers/detail') {
+        const id = +url.searchParams.get('id');
+        const c = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
+        if (!c) return send(res, 404, { error:'Cliente não encontrado.' });
+        const sales = db.prepare("SELECT * FROM sales WHERE customer_id=? AND payment='fiado' ORDER BY id DESC").all(id);
+        for (const s of sales) s.items = db.prepare('SELECT * FROM sale_items WHERE sale_id=?').all(s.id);
+        const payments = db.prepare('SELECT * FROM fiado_payments WHERE customer_id=? ORDER BY id DESC').all(id);
+        return send(res, 200, { customer:{ ...c, balance: fiadoBalance(id) }, sales, payments });
+      }
+      if (pth === '/api/fiado/payment' && req.method === 'POST') {
+        if (!b.customer_id || !(b.amount_cents > 0)) return send(res, 400, { error:'Informe cliente e valor.' });
+        db.prepare('INSERT INTO fiado_payments(customer_id,amount_cents,created_at,notes) VALUES(?,?,?,?)')
+          .run(b.customer_id, b.amount_cents|0, now(), b.notes||'');
+        return send(res, 200, { ok:true, balance: fiadoBalance(b.customer_id) });
+      }
+      if (pth === '/api/comandas') {
+        if (req.method === 'POST') {
+          if (!b.name) return send(res, 400, { error:'Nome da comanda é obrigatório.' });
+          const r = db.prepare("INSERT INTO comandas(name,customer_id,status,created_at) VALUES(?,?,'aberta',?)")
+            .run(b.name, b.customer_id||null, now());
+          return send(res, 200, { ok:true, id:r.lastInsertRowid });
+        }
+        const rows = db.prepare(`SELECT c.*, cu.name customer_name FROM comandas c
+          LEFT JOIN customers cu ON cu.id=c.customer_id ORDER BY (c.status='aberta') DESC, c.id DESC LIMIT 50`).all();
+        for (const c of rows) {
+          c.items = db.prepare('SELECT * FROM comanda_items WHERE comanda_id=?').all(c.id);
+          c.total = c.items.reduce((a,i)=>a+i.qty*i.price_cents,0);
+        }
+        return send(res, 200, { comandas: rows });
+      }
+      if (pth === '/api/comandas/item' && req.method === 'POST') {
+        const c = db.prepare("SELECT * FROM comandas WHERE id=? AND status='aberta'").get(b.comanda_id);
+        const p = db.prepare('SELECT * FROM products WHERE id=?').get(b.product_id);
+        if (!c || !p) return send(res, 404, { error:'Comanda ou produto não encontrado.' });
+        const ex = db.prepare('SELECT * FROM comanda_items WHERE comanda_id=? AND product_id=?').get(b.comanda_id, b.product_id);
+        if (ex) db.prepare('UPDATE comanda_items SET qty=qty+? WHERE id=?').run(Math.max(1,b.qty|0||1), ex.id);
+        else db.prepare('INSERT INTO comanda_items(comanda_id,product_id,name,qty,price_cents) VALUES(?,?,?,?,?)')
+          .run(b.comanda_id, p.id, p.name, Math.max(1,b.qty|0||1), p.price_cents);
+        return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/comandas/item-remove' && req.method === 'POST') {
+        db.prepare('DELETE FROM comanda_items WHERE id=?').run(b.id);
+        return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/comandas/close' && req.method === 'POST') {
+        const c = db.prepare("SELECT * FROM comandas WHERE id=? AND status='aberta'").get(b.id);
+        if (!c) return send(res, 404, { error:'Comanda não encontrada ou já fechada.' });
+        const items = db.prepare('SELECT * FROM comanda_items WHERE comanda_id=?').all(b.id);
+        if (!items.length) return send(res, 400, { error:'Comanda sem itens.' });
+        try {
+          const sale = makeSale(items.map(i=>({product_id:i.product_id,qty:i.qty})),
+            b.payment||'dinheiro', b.customer_id || c.customer_id, c.id, 'Comanda ' + c.name);
+          db.prepare("UPDATE comandas SET status='fechada', closed_at=?, payment=?, total_cents=? WHERE id=?")
+            .run(now(), b.payment||'dinheiro', sale.total, c.id);
+          return send(res, 200, { ok:true, total:sale.total });
+        } catch (e) { return send(res, 400, { error:e.message }); }
+      }
+      if (pth === '/api/comandas/cancel' && req.method === 'POST') {
+        db.prepare("UPDATE comandas SET status='cancelada', closed_at=? WHERE id=? AND status='aberta'").run(now(), b.id);
+        return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/report') {
+        const days = Math.min(90, Math.max(1, +url.searchParams.get('days') || 7));
+        const from = new Date(); from.setHours(0,0,0,0); from.setDate(from.getDate()-days+1);
+        const sales = db.prepare('SELECT * FROM sales WHERE created_at>=? ORDER BY created_at').all(from.toISOString());
+        const byDay = {};
+        for (let i=0;i<days;i++){ const d=new Date(from); d.setDate(d.getDate()+i);
+          byDay[d.toISOString().slice(0,10)] = 0; }
+        const byPay = {};
+        for (const s of sales) { const k=s.created_at.slice(0,10); if (k in byDay) byDay[k]+=s.total_cents;
+          byPay[s.payment]=(byPay[s.payment]||0)+s.total_cents; }
+        const byCat = db.prepare(`SELECT category, SUM(qty*price_cents) total, SUM(qty) qty FROM sale_items
+          WHERE sale_id IN (SELECT id FROM sales WHERE created_at>=?) GROUP BY category ORDER BY total DESC`).all(from.toISOString());
+        const topProfit = db.prepare(`SELECT name, SUM(qty) qty, SUM(qty*(price_cents-cost_cents)) profit, SUM(qty*price_cents) total
+          FROM sale_items WHERE sale_id IN (SELECT id FROM sales WHERE created_at>=?)
+          GROUP BY name ORDER BY profit DESC LIMIT 10`).all(from.toISOString());
+        const total = sales.reduce((a,s)=>a+s.total_cents,0);
+        const profit = topProfit.reduce((a,r)=>a+r.profit,0);
+        return send(res, 200, { days, total, count:sales.length, ticket:sales.length?Math.round(total/sales.length):0,
+          profit, margin: total?Math.round(profit/total*100):0, byDay, byPay, byCat, topProfit });
+      }
+      if (pth === '/api/cash') return send(res, 200, cashSummary());
+      if (pth === '/api/cash/close' && req.method === 'POST') {
+        const cs = cashSummary();
+        const counted = b.counted_cents|0;
+        const r = db.prepare('INSERT INTO cash_closings(created_at,period_start,expected_cents,counted_cents,diff_cents,notes) VALUES(?,?,?,?,?,?)')
+          .run(now(), cs.periodStart, cs.expected, counted, counted - cs.expected, b.notes||'');
+        return send(res, 200, { ok:true, id:r.lastInsertRowid, expected:cs.expected, diff:counted-cs.expected });
+      }
+      if (pth === '/api/cash/closings')
+        return send(res, 200, { closings: db.prepare('SELECT * FROM cash_closings ORDER BY id DESC LIMIT 30').all() });
+      if (pth === '/api/export') {
+        const products = db.prepare('SELECT id,name,category,price_cents,cost_cents,stock,min_stock,unit FROM products WHERE active=1 ORDER BY name').all();
+        const sales = db.prepare('SELECT * FROM sales ORDER BY id').all();
+        for (const s of sales) s.items = db.prepare('SELECT name,qty,price_cents FROM sale_items WHERE sale_id=?').all(s.id);
+        const customers = db.prepare('SELECT * FROM customers WHERE active=1 ORDER BY name').all()
+          .map(c=>({ id:c.id, name:c.name, phone:c.phone, balance:fiadoBalance(c.id) }));
+        return send(res, 200, { products, sales, customers });
+      }
+      return send(res, 404, { error:'Rota não encontrada.' });
+    }
+    // estáticos
+    let file = pth === '/' ? '/index.html' : pth;
+    const full = path.join(ROOT, 'public', path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
+    if (!full.startsWith(path.join(ROOT, 'public')) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+      res.writeHead(404, {'Content-Type':'text/plain; charset=utf-8'}); return res.end('Não encontrado');
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream',
+      'Cache-Control': file === '/index.html' ? 'no-cache' : 'public, max-age=3600' });
+    fs.createReadStream(full).pipe(res);
+  } catch (e) {
+    console.error(e);
+    if (!res.headersSent) send(res, 500, { error:'Erro no servidor. Tente de novo.' });
+  }
+});
+server.listen(PORT, '0.0.0.0', () => console.log(`Gestor Pânico Mil Grau na porta ${PORT} — banco ${DB_PATH} (volume: ${VOLUME || 'local'})`));
