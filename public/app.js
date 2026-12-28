@@ -155,7 +155,7 @@ function renderEstoque(){
     ${p.photo?`<img src="${p.photo}" alt="">`:''}
     <div class="grow"><div class="t">${esc(p.name)}</div>
     <div class="s">${esc(p.category)} • custo ${money(p.cost_cents)}</div></div>
-    <div style="text-align:right"><b style="color:var(--yellow)">${money(p.price_cents)}</b>
+    <div style="text-align:right"><b style="color:var(--price)">${money(p.price_cents)}</b>
     <div class="s">${p.track_stock===0?'Sem controle de estoque':'Estoque '+p.stock}</div></div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}
   <button class="btn" onclick="showMovements()">Histórico de movimentações</button>`;
 }
@@ -232,7 +232,7 @@ async function renderComandas(){
   ${d.comandas.map(c=>`<button class="list-item" onclick="openComanda(${c.id})">
     <div class="grow"><div class="t">${esc(c.name)} ${c.status==='aberta'?'<span class="badge yellow">Aberta</span>':'<span class="badge">'+esc(c.status)+'</span>'}</div>
     <div class="s">${c.items.length} item(ns)${c.customer_name?' • '+esc(c.customer_name):''}</div></div>
-    <b style="color:var(--yellow)">${money(c.total)}</b></button>`).join('')
+    <b style="color:var(--price)">${money(c.total)}</b></button>`).join('')
     ||'<p class="empty">Nenhuma comanda ainda. Toque em Abrir comanda.</p>'}`;
   window._comandas=d.comandas;
 }
