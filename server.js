@@ -160,6 +160,35 @@ function migrateMenuImages() {
 }
 migrateMenuImages();
 
+// Fotos originais em todos os 123 itens (2026-12-28, pedido do Yago): as
+// ilustrações geradas da v1 viram foto real do produto (product-images.json
+// v2, sem nenhuma ilustração). Roda uma vez (chave em settings) e substitui
+// SOMENTE onde a foto atual é a ilustração gerada (image/svg+xml) ou está
+// vazia: foto real/manual colocada pela dona nunca é sobrescrita, não
+// duplica produto, não mexe em preço, venda, fiado, comanda, senha nem backup.
+function migrateMenuImagesV2() {
+  const KEY = 'menu_imagens_2026_12_28_v2';
+  if (getSet(KEY)) return;
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'product-images.json'), 'utf8'));
+  db.exec('BEGIN');
+  try {
+    const upd = db.prepare(`UPDATE products SET photo_mime=?, photo_b64=?
+      WHERE name=? AND category=?
+        AND (photo_b64 IS NULL OR photo_b64='' OR photo_mime='image/svg+xml')`);
+    let changed = 0;
+    for (const [key, imgKey] of Object.entries(data.items)) {
+      const i = key.lastIndexOf('|');
+      const img = data.images[imgKey];
+      if (!img || img.mime === 'image/svg+xml') continue;
+      changed += upd.run(img.mime, img.b64, key.slice(0, i), key.slice(i + 1)).changes;
+    }
+    setSet(KEY, now());
+    db.exec('COMMIT');
+    console.log(`Fotos originais do cardápio: ${changed} produtos atualizados`);
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+migrateMenuImagesV2();
+
 // ===== Backup automático contra perda de dados (fiado, vendas, comandas) =====
 // Cópia consistente do banco inteiro (VACUUM INTO) numa pasta "backups" ao lado
 // do banco — em produção, dentro do volume (/data/backups). Roda no boot, a
