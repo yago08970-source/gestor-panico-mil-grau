@@ -94,3 +94,27 @@ quantidades e campos, ignora preço vindo do cliente e tem freio de
 logado. Fiado, vendas, clientes, comandas, caixa, senha e backup continuam
 só com login. No gestor, o link para compartilhar fica em Mais → "Pedido
 online pelo WhatsApp", com botão de copiar.
+
+## Bipador (leitor de código de barras)
+Na tela **Vender** (e dentro de comanda aberta) tem o campo em destaque
+**"Bipe o código de barras"**, com foco automático. Leitor USB ou Bluetooth
+em modo teclado (HID — o padrão de mercado) digita o código + Enter: o
+produto entra no pedido (1 unidade por bipagem, somando se bipar de novo),
+com feedback grande de nome/preço, bip sonoro e vibração no celular.
+
+**Cadastrar bipando uma vez:** os itens do cardápio começam sem código. Na
+primeira bipagem de um produto, abre "Código novo — qual produto é esse?":
+busca pelo nome, escolhe, toca em **Salvar vínculo e adicionar** e o código
+fica gravado naquele produto (e já entra no pedido). Daí em diante é só
+bipar. Código já usado em outro produto é recusado (único entre ativos,
+validado no servidor + índice único parcial). Na aba **Estoque** aparece
+"X de 123 com código de barras" e etiqueta com/sem código em cada produto.
+
+**Câmera:** botão "Bipar com a câmera" usa `getUserMedia` +
+`BarcodeDetector` (Chrome Android lê EAN/UPC/Code128 etc.); ao ler, fecha e
+processa igual ao leitor físico. Sem suporte ou sem permissão, mostra aviso
+para usar o leitor físico ou digitar o código.
+
+Servidor (só logado): `GET /api/products/by-barcode?barcode=...` e
+`POST /api/products/link-barcode` `{barcode, product_id}`. Editar produto
+com código duplicado também é recusado (409).

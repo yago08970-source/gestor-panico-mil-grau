@@ -4,6 +4,8 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&g
 const cents=v=>Math.round(parseFloat(String(v).replace(',','.'))*100)||0;
 const reais=c=>(c/100).toFixed(2).replace('.',',');
 let view='painel', products=[], customers=[], cart=[], catFilter='Todas', search='';
+let focusScan=false, scanFeedback=null, linkCode='', linkTarget=null, linkSelected=0, linkSearch='';
+let cameraStream=null, cameraTimer=null;
 async function api(path,opts={}){
   const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opts});
   const d=await r.json().catch(()=>({}));
@@ -15,7 +17,11 @@ const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden');
   setTimeout(()=>t.classList.add('hidden'),3200); }
 function modal(html){ $('#sheet').innerHTML=html; $('#modal').classList.remove('hidden'); }
-function closeModal(){ $('#modal').classList.add('hidden'); }
+function closeModal(){ stopCamera(); $('#modal').classList.add('hidden'); }
+function stopCamera(){
+  if(cameraTimer){ clearInterval(cameraTimer); cameraTimer=null; }
+  if(cameraStream){ cameraStream.getTracks().forEach(t=>t.stop()); cameraStream=null; }
+}
 $('#modal').addEventListener('click',e=>{ if(e.target.id==='modal') closeModal(); });
 const ghostSrc='data:image/png;base64,'+(window.GHOST_B64||'');
 ['loginGhost','headGhost','headGhost2'].forEach(id=>{ const el=document.getElementById(id); if(el) el.src=ghostSrc; });
@@ -55,6 +61,7 @@ async function loadBase(){
   products=p.products; customers=c.customers;
 }
 function go(v){
+  if(v==='vender' && view!=='vender') focusScan=true;
   view=v;
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
   ({painel:renderPainel,vender:renderVender,pedidos:renderPedidos,estoque:renderEstoque,comandas:renderComandas,fiado:renderFiado,mais:renderMais}[v])();
@@ -113,9 +120,162 @@ window.setSearch=v=>{search=v; const el=$('#search'); const pos=el.selectionStar
   const n=$('#search'); n.focus(); n.setSelectionRange(pos,pos);};
 const searchBox=`<input id="search" class="search" placeholder="Buscar produto..." value="" oninput="setSearch(this.value)">`;
 
+// ===== Bipador (leitor de código de barras USB/Bluetooth + câmera) =====
+function beep(ok=true){
+  try{
+    const ctx=beep._ctx||(beep._ctx=new (window.AudioContext||window.webkitAudioContext)());
+    if(ctx.state==='suspended') ctx.resume();
+    const o=ctx.createOscillator(), g=ctx.createGain();
+    o.type='square'; o.frequency.value=ok?1560:220;
+    g.gain.setValueAtTime(.12,ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+(ok?.12:.3));
+    o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime+(ok?.13:.31));
+  }catch{}
+  try{ if(navigator.vibrate) navigator.vibrate(ok?60:[80,60,80]); }catch{}
+}
+const normCode=v=>String(v||'').trim().replace(/\s+/g,'');
+function scanBox(target){
+  const id=target&&target.comanda?'scanInputComanda':'scanInput';
+  const arg=target&&target.comanda?`{comanda:${target.comanda}}`:'null';
+  return `<div class="scan-box">
+    <div class="scan-title">📷 Bipe o código de barras</div>
+    <div class="scan-row">
+      <input id="${id}" class="scan-input" inputmode="none" autocomplete="off" autocapitalize="off"
+        placeholder="Bipe aqui ou digite o código" aria-label="Bipe o código de barras"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();scanSubmit(this.value,${arg});}">
+      <button class="btn yellow scan-cam" onclick="openCamera(${arg})">Bipar com a câmera</button>
+    </div>
+    <div class="scan-hint">Leitor USB/Bluetooth: é só bipar, entra 1 unidade. Código novo? Ele pede pra escolher o produto uma vez só.</div>
+    ${scanFeedback?`<div class="scan-feedback ${scanFeedback.ok?'ok':'err'}">${scanFeedback.html}</div>`:''}
+  </div>`;
+}
+function focusScanInput(target){
+  setTimeout(()=>{ const el=document.getElementById(target&&target.comanda?'scanInputComanda':'scanInput');
+    if(el){ el.focus(); el.select&&el.select(); } },60);
+}
+window.scanSubmit=async(raw,target)=>{
+  const code=normCode(raw);
+  if(!code) return;
+  let p=products.find(x=>normCode(x.barcode)===code);
+  if(!p){
+    try{ const d=await api('/api/products/by-barcode?barcode='+encodeURIComponent(code)); p=d.product;
+      const local=products.find(x=>x.id===p.id); if(local) local.barcode=p.barcode;
+    }catch(e){
+      if(/não cadastrado/i.test(e.message)){ beep(false); openLinkBarcode(code,target); return; }
+      scanFeedback={ok:false,html:'⚠️ '+esc(e.message)}; beep(false);
+      if(target&&target.comanda){ await renderComandas(); openComanda(target.comanda); }
+      else { focusScan=true; renderVender(); }
+      return;
+    }
+  }
+  await processScanned(p,target);
+};
+async function processScanned(p,target,justLinked){
+  if(target&&target.comanda){
+    try{
+      await post('/api/comandas/item',{comanda_id:target.comanda,product_id:p.id,qty:1});
+      scanFeedback={ok:true,html:`✅ <b>${esc(p.name)}</b> — ${money(p.price_cents)}<br><span>Entrou na comanda.${justLinked?' Código cadastrado!':''}</span>`};
+      beep(true); await renderComandas(); openComanda(target.comanda); focusScanInput(target);
+    }catch(e){ scanFeedback={ok:false,html:'⚠️ '+esc(e.message)}; beep(false);
+      await renderComandas(); openComanda(target.comanda); focusScanInput(target); }
+    return;
+  }
+  const ex=cart.find(x=>x.id===p.id);
+  if(p.track_stock!==0 && (ex?ex.qty>=p.stock:p.stock<1)){
+    scanFeedback={ok:false,html:`⚠️ <b>${esc(p.name)}</b> está sem estoque.`}; beep(false);
+    focusScan=true; renderVender(); return;
+  }
+  if(ex) ex.qty++; else cart.push({id:p.id,name:p.name,price_cents:p.price_cents,qty:1});
+  const qty=cart.find(x=>x.id===p.id).qty;
+  scanFeedback={ok:true,html:`✅ <b>${esc(p.name)}</b> — ${money(p.price_cents)}<br><span>No pedido: ${qty} unidade(s) • total do item ${money(qty*p.price_cents)}${justLinked?' • código cadastrado!':''}</span>`};
+  beep(true); focusScan=true; renderVender();
+}
+// Código desconhecido: vínculo rápido (bipa uma vez, cadastra, depois é só bipar)
+function openLinkBarcode(code,target){
+  linkCode=code; linkTarget=target||null; linkSelected=0; linkSearch='';
+  renderLinkBarcode();
+}
+function renderLinkBarcode(){
+  const list=products.filter(p=>p.name.toLowerCase().includes(linkSearch.toLowerCase()))
+    .sort((a,b)=>catRank(a.category)-catRank(b.category)||a.name.localeCompare(b.name,'pt-BR'));
+  const sel=products.find(p=>p.id===linkSelected);
+  modal(`<h2>Código novo: ${esc(linkCode)}</h2>
+  <p class="hint" style="margin:0">Qual produto é esse? Escolha abaixo e salve o vínculo.
+  Da próxima vez é só bipar que entra direto.</p>
+  <input id="linkSearch" class="search" style="margin-top:12px" placeholder="Buscar produto pelo nome..."
+    value="${esc(linkSearch)}" oninput="setLinkSearch(this.value)">
+  <div class="link-list">${list.map(p=>`
+    <button class="list-item ${p.id===linkSelected?'link-selected':''}" onclick="selectLinkProduct(${p.id})">
+      ${p.photo?`<img src="${p.photo}" alt="">`:''}
+      <div class="grow"><div class="t">${esc(p.name)}</div>
+      <div class="s">${esc(p.category)}${normCode(p.barcode)?' • já tem código '+esc(p.barcode):' • sem código ainda'}</div></div>
+      <b style="color:var(--price)">${money(p.price_cents)}</b></button>`).join('')
+    ||'<p class="empty">Nenhum produto encontrado.</p>'}</div>
+  ${sel&&normCode(sel.barcode)&&normCode(sel.barcode)!==linkCode
+    ?`<p class="err">Atenção: ${esc(sel.name)} já tem o código ${esc(sel.barcode)}. Salvar troca pelo código novo.</p>`:''}
+  <p class="err" id="linkErr"></p>
+  <button class="btn primary" ${linkSelected?'':'disabled'} onclick="saveLinkBarcode()">Salvar vínculo e adicionar</button>
+  <button class="btn" onclick="cancelLinkBarcode()">Cancelar</button>`);
+}
+window.setLinkSearch=v=>{ linkSearch=v; const el=$('#linkSearch'); const pos=el.selectionStart;
+  renderLinkBarcode(); const n=$('#linkSearch'); n.focus(); n.setSelectionRange(pos,pos); };
+window.selectLinkProduct=id=>{ linkSelected=id; renderLinkBarcode(); };
+window.cancelLinkBarcode=()=>{ closeModal();
+  if(linkTarget&&linkTarget.comanda) focusScanInput(linkTarget);
+  else { focusScan=true; renderVender(); } };
+window.saveLinkBarcode=async()=>{
+  try{
+    const d=await post('/api/products/link-barcode',{barcode:linkCode,product_id:linkSelected});
+    const local=products.find(x=>x.id===d.product.id); if(local) local.barcode=d.product.barcode;
+    const target=linkTarget; closeModal();
+    await processScanned(local||d.product,target,true);
+  }catch(e){ const el=document.getElementById('linkErr'); if(el) el.textContent=e.message; beep(false); }
+};
+// Câmera do celular (BarcodeDetector — Chrome Android)
+window.openCamera=async target=>{
+  if(!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    modal(`<h2>Bipar com a câmera</h2>
+    <p class="hint" style="margin:0">Este navegador não suporta leitura de código de barras pela câmera.
+    Use o leitor físico (USB/Bluetooth) no campo de bipagem, ou digite o código na mão.
+    No Chrome do Android a câmera costuma funcionar.</p>
+    <button class="btn primary" onclick="closeModal();${target&&target.comanda?`focusScanInput({comanda:${target.comanda}})`:'focusScan=true;renderVender()'}">Entendi</button>`);
+    return;
+  }
+  modal(`<h2>Bipar com a câmera</h2>
+  <p class="hint" style="margin:0 0 10px">Aponte a câmera pro código de barras do produto.</p>
+  <video id="camVideo" class="cam-video" autoplay playsinline muted></video>
+  <p class="err" id="camErr"></p>
+  <button class="btn" onclick="closeModal();${target&&target.comanda?`focusScanInput({comanda:${target.comanda}})`:'focusScan=true;renderVender()'}">Cancelar</button>`);
+  try{
+    cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+    const video=document.getElementById('camVideo');
+    if(!video){ stopCamera(); return; }
+    video.srcObject=cameraStream; await video.play().catch(()=>{});
+    let formats=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'];
+    try{ const sup=await BarcodeDetector.getSupportedFormats();
+      formats=formats.filter(f=>sup.includes(f)); }catch{}
+    const detector=new BarcodeDetector(formats.length?{formats}:undefined);
+    let busy=false;
+    cameraTimer=setInterval(async()=>{
+      if(busy||!cameraStream) return; busy=true;
+      try{
+        const codes=await detector.detect(video);
+        if(codes&&codes.length&&codes[0].rawValue){
+          const code=codes[0].rawValue; stopCamera(); closeModal();
+          scanSubmit(code,target);
+        }
+      }catch{}
+      busy=false;
+    },250);
+  }catch(e){
+    const el=document.getElementById('camErr');
+    if(el) el.textContent='Não consegui abrir a câmera (permissão negada ou sem câmera). Use o leitor físico ou digite o código.';
+  }
+};
+
 function renderVender(){
   const total=cart.reduce((a,i)=>a+i.qty*i.price_cents,0);
-  $('#view').innerHTML=`<h2>Vender no balcão</h2>${searchBox.replace('value=""',`value="${esc(search)}"`)}${chips()}
+  $('#view').innerHTML=`<h2>Vender no balcão</h2>${scanBox(null)}${searchBox.replace('value=""',`value="${esc(search)}"`)}${chips()}
   <div class="prod-grid">${filtered().map(p=>`
     <button class="prod" onclick="addCart(${p.id})">
       ${p.photo?`<img src="${p.photo}" alt="">`:''}
@@ -127,6 +287,7 @@ function renderVender(){
       <button class="btn small" onclick="cartQty(${x},1)">+</button>
       <b>${money(i.qty*i.price_cents)}</b></div>`).join('')}
     <button class="btn yellow" onclick="checkout()">Fechar venda • ${money(total)}</button></div>`:''}`;
+  if(focusScan){ focusScan=false; focusScanInput(null); }
 }
 window.addCart=id=>{
   const p=products.find(x=>x.id===id);
@@ -241,12 +402,17 @@ window.confirmConcludeOrder=async id=>{
 };
 
 function renderEstoque(){
-  $('#view').innerHTML=`<h2>Estoque</h2>${searchBox.replace('value=""',`value="${esc(search)}"`)}${chips()}
+  const comCodigo=products.filter(p=>normCode(p.barcode)).length;
+  $('#view').innerHTML=`<h2>Estoque</h2>
+  <div class="scan-counter">📷 <b>${comCodigo} de ${products.length}</b> produtos com código de barras cadastrado
+    <span>${comCodigo<products.length?'— bipe cada produto uma vez na tela Vender para cadastrar o resto.':'— tudo bipável!'}</span></div>
+  ${searchBox.replace('value=""',`value="${esc(search)}"`)}${chips()}
   <button class="btn primary" style="margin-bottom:12px" onclick="editProduct()">+ Cadastrar produto</button>
   ${filtered().map(p=>`<button class="list-item" onclick="editProduct(${p.id})">
     ${p.photo?`<img src="${p.photo}" alt="">`:''}
-    <div class="grow"><div class="t">${esc(p.name)}</div>
-    <div class="s">${esc(p.category)} • custo ${money(p.cost_cents)}</div></div>
+    <div class="grow"><div class="t">${esc(p.name)} ${normCode(p.barcode)
+      ?'<span class="badge code-badge">com código</span>':'<span class="badge code-badge off">sem código</span>'}</div>
+    <div class="s">${esc(p.category)} • custo ${money(p.cost_cents)}${normCode(p.barcode)?' • '+esc(p.barcode):''}</div></div>
     <div style="text-align:right"><b style="color:var(--price)">${money(p.price_cents)}</b>
     <div class="s">${p.track_stock===0?'Sem controle de estoque':'Estoque '+p.stock}</div></div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}
   <button class="btn" onclick="showMovements()">Histórico de movimentações</button>`;
@@ -269,7 +435,7 @@ window.editProduct=id=>{
   <p class="hint" style="margin:4px 0 0;font-size:13px">Desmarcado: vende só pelo preço, sem contar estoque (igual ao cardápio).</p>
   <div class="row ${p.track_stock===0?'hidden':''}" id="stockRow"><label>Estoque<input id="f_stock" type="number" value="${p.stock}"></label>
   <label>Estoque mínimo<input id="f_min" type="number" value="${p.min_stock}"></label></div>
-  <label>Código de barras<input id="f_bar" value="${esc(p.barcode)}"></label>
+  <label>Código de barras (bipe aqui com o leitor, ou digite)<input id="f_bar" value="${esc(p.barcode)}" autocomplete="off"></label>
   <button class="btn primary" onclick="saveProduct(${id||0})">Salvar produto</button>
   ${id && p.track_stock!==0?`<h3>Ajustar estoque</h3><div class="row">
     <button class="btn small" onclick="adjustStock(${id},'entrada')">+ Entrada</button>
@@ -350,7 +516,8 @@ window.openComanda=id=>{
     ${aberta?`<button class="btn small danger" onclick="removeComandaItem(${i.id},${id})">Tirar</button>`:''}</div>`).join('')
     ||'<p class="empty">Sem itens ainda.</p>'}
   <h3>Total: ${money(c.total)}</h3>
-  ${aberta?`<label>Adicionar produto<select id="ci_prod">
+  ${aberta?`${scanBox({comanda:id})}
+    <label>Adicionar produto<select id="ci_prod">
       ${products.map(p=>`<option value="${p.id}">${esc(p.name)} — ${money(p.price_cents)}${p.track_stock===0?'':' (estoque '+p.stock+')'}</option>`).join('')}</select></label>
     <button class="btn yellow" onclick="addComandaItem(${id})">Adicionar na comanda</button>
     <label>Fechar cobrando como?<select id="ci_pay">

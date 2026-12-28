@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS online_order_items(id INTEGER PRIMARY KEY AUTOINCREME
   if (!cols.includes('track_stock'))
     db.exec('ALTER TABLE products ADD COLUMN track_stock INTEGER DEFAULT 1');
   db.exec('UPDATE products SET track_stock=1 WHERE track_stock IS NULL');
+  // Bipador: código de barras único entre produtos ativos (índice parcial).
+  // Se já houver duplicado antigo, não derruba o servidor: a validação na
+  // aplicação continua barrando vínculo duplicado novo.
+  try {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode_active
+      ON products(barcode) WHERE active=1 AND barcode IS NOT NULL AND TRIM(barcode)<>''`);
+  } catch (e) { console.error('Índice de código de barras não criado (duplicado antigo?):', e.message); }
 }
 const now = () => new Date().toISOString();
 const getSet = k => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? r.value : ''; };
@@ -359,6 +366,17 @@ const prodOut = p => ({ id:p.id, name:p.name, category:p.category, price_cents:p
   stock:p.stock, min_stock:p.min_stock, unit:p.unit, barcode:p.barcode || '',
   track_stock: p.track_stock === 0 ? 0 : 1,
   photo: p.photo_b64 ? `data:${p.photo_mime || 'image/jpeg'};base64,${p.photo_b64}` : '' });
+// Bipador: normaliza e garante código único entre produtos ativos.
+const normBarcode = v => String(v ?? '').trim().replace(/\s+/g, '');
+function barcodeOwner(barcode, exceptId) {
+  if (!barcode) return null;
+  return db.prepare(`SELECT id, name FROM products
+    WHERE active=1 AND TRIM(COALESCE(barcode,''))=? AND id<>? LIMIT 1`).get(barcode, exceptId || 0) || null;
+}
+function barcodeConflict(barcode, exceptId) {
+  const owner = barcodeOwner(barcode, exceptId);
+  return owner ? `Esse código já está no produto "${owner.name}". Não dá para usar o mesmo código em dois produtos.` : '';
+}
 function fiadoBalance(cid) {
   const d = db.prepare("SELECT COALESCE(SUM(total_cents),0) s FROM sales WHERE payment='fiado' AND customer_id=?").get(cid).s;
   const p = db.prepare('SELECT COALESCE(SUM(amount_cents),0) s FROM fiado_payments WHERE customer_id=?').get(cid).s;
@@ -664,9 +682,37 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { storeName:getSet('storeName'), address:getSet('address'), phone:getSet('phone'),
           ownerName:getSet('ownerName'), instagram:getSet('instagram') });
       }
+      // Bipador (leitor de código de barras): só logado, nada público novo.
+      if (pth === '/api/products/by-barcode') {
+        const code = normBarcode(b.barcode || new URL(req.url, 'http://x').searchParams.get('barcode'));
+        if (!code) return send(res, 400, { error:'Bipe ou digite um código de barras.' });
+        const p = db.prepare(`SELECT * FROM products
+          WHERE active=1 AND TRIM(COALESCE(barcode,''))=? LIMIT 1`).get(code);
+        if (!p) return send(res, 404, { error:'Código ainda não cadastrado.', barcode:code });
+        return send(res, 200, { product: prodOut(p) });
+      }
+      if (pth === '/api/products/link-barcode' && req.method === 'POST') {
+        const code = normBarcode(b.barcode);
+        if (!code) return send(res, 400, { error:'Código de barras vazio.' });
+        const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(b.product_id);
+        if (!p) return send(res, 404, { error:'Produto não encontrado.' });
+        const conflict = barcodeConflict(code, p.id);
+        if (conflict) return send(res, 409, { error:conflict });
+        try {
+          db.prepare('UPDATE products SET barcode=? WHERE id=?').run(code, p.id);
+        } catch (e) {
+          return send(res, 409, { error:'Esse código já está em outro produto. Não dá para usar o mesmo código em dois produtos.' });
+        }
+        scheduleWriteBackup();
+        const updated = db.prepare('SELECT * FROM products WHERE id=?').get(p.id);
+        return send(res, 200, { ok:true, product: prodOut(updated) });
+      }
       if (pth === '/api/products') {
         if (req.method === 'POST') {
           if (!b.name) return send(res, 400, { error:'Nome do produto é obrigatório.' });
+          b.barcode = normBarcode(b.barcode);
+          const conflict = barcodeConflict(b.barcode, b.id || 0);
+          if (conflict) return send(res, 409, { error:conflict });
           let photo_b64 = '', photo_mime = '';
           if (b.photo && b.photo.includes(',')) { photo_mime = /data:([^;]+)/.exec(b.photo)[1]; photo_b64 = b.photo.split(',')[1]; }
           if (b.id) {
