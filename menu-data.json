@@ -1,6 +1,6 @@
 {
- "source": "Cardápio fotografado por Yago em 2026-12-28",
- "version": "menu_cardapio_2026_12_28_v1",
+ "source": "Cardápio fotografado por Yago em 2026-12-28 (97 itens) + Long Necks e Cervejas fotografados em 2026-12-28 (26 itens)",
+ "version": "menu_cardapio_2026_12_28_v2",
  "items": [
   {
    "name": "Combo Jack — Opção 1 (4 gelo de coco + 4 Red Bull)",
@@ -136,6 +136,136 @@
    "name": "Combo Black Blend (4 gelo de saquinho com Energético ONE 2L)",
    "category": "Combos",
    "price_cents": 3800
+  },
+  {
+   "name": "Cerveja Lokal Lata",
+   "category": "Cervejas",
+   "price_cents": 400
+  },
+  {
+   "name": "Fardo Lokal (12 latas — R$ 3,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 4200
+  },
+  {
+   "name": "Cerveja Itaipava Lata",
+   "category": "Cervejas",
+   "price_cents": 450
+  },
+  {
+   "name": "Fardo Itaipava (12 latas — R$ 4,00/lata)",
+   "category": "Cervejas",
+   "price_cents": 4800
+  },
+  {
+   "name": "Cerveja Skol Lata",
+   "category": "Cervejas",
+   "price_cents": 600
+  },
+  {
+   "name": "Fardo Skol (12 latas — R$ 5,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 6600
+  },
+  {
+   "name": "Cerveja Brahma Lata",
+   "category": "Cervejas",
+   "price_cents": 600
+  },
+  {
+   "name": "Fardo Brahma (12 latas — R$ 5,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 6600
+  },
+  {
+   "name": "Cerveja Petra Lata",
+   "category": "Cervejas",
+   "price_cents": 600
+  },
+  {
+   "name": "Fardo Petra (12 latas — R$ 5,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 6600
+  },
+  {
+   "name": "Cerveja Antárctica Lata",
+   "category": "Cervejas",
+   "price_cents": 600
+  },
+  {
+   "name": "Fardo Antárctica (12 latas — R$ 5,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 6600
+  },
+  {
+   "name": "Cerveja Amstel Lata",
+   "category": "Cervejas",
+   "price_cents": 600
+  },
+  {
+   "name": "Fardo Amstel (12 latas — R$ 5,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 6600
+  },
+  {
+   "name": "Cerveja Original Lata",
+   "category": "Cervejas",
+   "price_cents": 700
+  },
+  {
+   "name": "Fardo Original (12 latas — R$ 6,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 7800
+  },
+  {
+   "name": "Cerveja Imperial Lata",
+   "category": "Cervejas",
+   "price_cents": 700
+  },
+  {
+   "name": "Fardo Imperial (12 latas — R$ 6,50/lata)",
+   "category": "Cervejas",
+   "price_cents": 7800
+  },
+  {
+   "name": "Long Neck Budweiser",
+   "category": "Long Neck",
+   "price_cents": 1000
+  },
+  {
+   "name": "Long Neck Heineken",
+   "category": "Long Neck",
+   "price_cents": 1000
+  },
+  {
+   "name": "Long Neck Heineken Zero",
+   "category": "Long Neck",
+   "price_cents": 1000
+  },
+  {
+   "name": "Long Neck Corona",
+   "category": "Long Neck",
+   "price_cents": 1200
+  },
+  {
+   "name": "Long Neck Draft",
+   "category": "Long Neck",
+   "price_cents": 1500
+  },
+  {
+   "name": "Long Neck Draft c/ Gelo",
+   "category": "Long Neck",
+   "price_cents": 1700
+  },
+  {
+   "name": "Long Neck Askov",
+   "category": "Long Neck",
+   "price_cents": 800
+  },
+  {
+   "name": "Long Neck Império Zero",
+   "category": "Long Neck",
+   "price_cents": 800
   },
   {
    "name": "Dose Black Blend",

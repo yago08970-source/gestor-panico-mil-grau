@@ -107,6 +107,32 @@ function migrateMenu() {
 }
 migrateMenu();
 
+// Páginas novas do cardápio (Long Necks + Cervejas, fotos de 2026-12-28): v2.
+// Insere só item que ainda não existe (nome+categoria); não reativa item que a
+// dona desativou, não mexe em preço, venda, fiado, comanda nem senha.
+// Banco novo: a v1 acima já inseriu os 123 do menu-data.json e aqui entra 0.
+// Banco de produção (v1 já aplicada): entram só os 26 novos.
+function migrateMenuV2() {
+  const KEY = 'menu_cardapio_2026_12_28_v2';
+  if (getSet(KEY)) return;
+  const menu = JSON.parse(fs.readFileSync(path.join(ROOT, 'menu-data.json'), 'utf8'));
+  db.exec('BEGIN');
+  try {
+    const find = db.prepare('SELECT id FROM products WHERE name=? AND category=? LIMIT 1');
+    const ins = db.prepare(`INSERT INTO products(name,category,price_cents,cost_cents,stock,min_stock,unit,barcode,
+      photo_mime,photo_b64,active,created_at,track_stock) VALUES(?,?,?,0,0,0,'un','','','',1,?,0)`);
+    let inserted = 0;
+    for (const it of menu.items) {
+      if (find.get(it.name, it.category)) continue; // já existe: não duplica nem altera
+      ins.run(it.name, it.category, it.price_cents, now()); inserted++;
+    }
+    setSet(KEY, now());
+    db.exec('COMMIT');
+    console.log(`Cardápio v2 (Long Necks + Cervejas): ${inserted} itens inseridos sem controle de estoque`);
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+migrateMenuV2();
+
 function hashPw(pw, salt) { return crypto.scryptSync(pw, salt, 64).toString('hex'); }
 function checkPw(pw) {
   const salt = getSet('pw_salt'), hash = getSet('pw_hash');

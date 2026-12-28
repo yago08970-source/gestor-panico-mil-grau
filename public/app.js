@@ -84,7 +84,7 @@ async function renderPainel(){
   ${d.lowStock.length?d.lowStock.map(p=>`<div class="list-item">${p.photo?`<img src="${p.photo}">`:''}<div class="grow"><div class="t">${esc(p.name)}</div><div class="s">Estoque ${p.stock} • mínimo ${p.min_stock}</div></div><span class="badge">Repor</span></div>`).join('')
     :'<p class="empty">Nenhum produto com controle de estoque no limite.</p>'}`;
 }
-const catOrder=['Combos','Doses','Copão Gin','Copão Whisky','Bebidas','Tabacaria','Utilitários'];
+const catOrder=['Combos','Cervejas','Long Neck','Doses','Copão Gin','Copão Whisky','Bebidas','Tabacaria','Utilitários'];
 const catRank=c=>{ const i=catOrder.indexOf(c); return i<0?99:i; };
 function filtered(){
   return products.filter(p=>(catFilter==='Todas'||p.category===catFilter) &&
