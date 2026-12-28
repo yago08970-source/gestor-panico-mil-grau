@@ -72,7 +72,7 @@ async function renderPainel(){
     <div class="card"><div class="label">Vendido hoje</div><div class="value yellow">${money(d.salesToday)}</div><div class="label">${d.salesTodayCount} venda(s)</div></div>
     <div class="card"><div class="label">Vendido no mês</div><div class="value">${money(d.salesMonth)}</div></div>
     <div class="card"><div class="label">Vendido total</div><div class="value pink">${money(d.salesTotal)}</div><div class="label">${d.unitsSold} itens vendidos</div></div>
-    <div class="card"><div class="label">Valor em estoque</div><div class="value green">${money(d.stockValue)}</div><div class="label">${d.products} produtos • ${d.stockUnits} itens</div></div>
+    <div class="card"><div class="label">Valor em estoque</div><div class="value green">${money(d.stockValue)}</div><div class="label">${d.products} produtos${d.noStockControl?` • ${d.noStockControl} sem controle de estoque`:` • ${d.stockUnits} itens`}</div></div>
     <div class="card"><div class="label">Lucro estimado</div><div class="value green">${money(d.profit)}</div><div class="label">Margem ${d.margin}%</div></div>
     <div class="card"><div class="label">Ticket médio</div><div class="value">${money(d.ticket)}</div></div>
     <div class="card"><div class="label">Comandas abertas</div><div class="value yellow">${d.openComandas}</div></div>
@@ -82,14 +82,17 @@ async function renderPainel(){
   ${d.top.length?`<h3>Mais vendidos</h3>${d.top.map(t=>`<div class="list-item"><div class="grow"><div class="t">${esc(t.name)}</div><div class="s">${t.qty} un</div></div><b>${money(t.total)}</b></div>`).join('')}`:''}
   <h3>Alertas de reposição</h3>
   ${d.lowStock.length?d.lowStock.map(p=>`<div class="list-item">${p.photo?`<img src="${p.photo}">`:''}<div class="grow"><div class="t">${esc(p.name)}</div><div class="s">Estoque ${p.stock} • mínimo ${p.min_stock}</div></div><span class="badge">Repor</span></div>`).join('')
-    :'<p class="empty">Nenhum produto no limite. Estoque tranquilo.</p>'}`;
+    :'<p class="empty">Nenhum produto com controle de estoque no limite.</p>'}`;
 }
+const catOrder=['Combos','Doses','Copão Gin','Copão Whisky','Bebidas','Tabacaria','Utilitários'];
+const catRank=c=>{ const i=catOrder.indexOf(c); return i<0?99:i; };
 function filtered(){
   return products.filter(p=>(catFilter==='Todas'||p.category===catFilter) &&
-    p.name.toLowerCase().includes(search.toLowerCase()));
+    p.name.toLowerCase().includes(search.toLowerCase()))
+    .sort((a,b)=>catRank(a.category)-catRank(b.category)||a.name.localeCompare(b.name,'pt-BR'));
 }
 function chips(){
-  const cats=['Todas',...new Set(products.map(p=>p.category))];
+  const cats=['Todas',...[...new Set(products.map(p=>p.category))].sort((a,b)=>catRank(a)-catRank(b))];
   return `<div class="chips">${cats.map(c=>`<button class="chip ${c===catFilter?'on':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('')}</div>`;
 }
 window.setCat=c=>{catFilter=c; go(view);};
@@ -104,7 +107,7 @@ function renderVender(){
     <button class="prod" onclick="addCart(${p.id})">
       ${p.photo?`<img src="${p.photo}" alt="">`:''}
       <div class="nome">${esc(p.name)}</div><div class="preco">${money(p.price_cents)}</div>
-      <div class="est">Estoque: ${p.stock}</div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}</div>
+      <div class="est">${p.track_stock===0?'Sem controle de estoque':'Estoque: '+p.stock}</div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}</div>
   ${cart.length?`<div class="cartbar"><b>Pedido: ${money(total)}</b>
     ${cart.map((i,x)=>`<div class="row" style="margin-top:8px"><span style="flex:2">${esc(i.name)} x${i.qty}</span>
       <button class="btn small" onclick="cartQty(${x},-1)">−</button>
@@ -115,11 +118,13 @@ function renderVender(){
 window.addCart=id=>{
   const p=products.find(x=>x.id===id);
   const ex=cart.find(x=>x.id===id);
-  if(ex){ if(ex.qty>=p.stock) return toast('Sem estoque suficiente de '+p.name); ex.qty++; }
-  else { if(p.stock<1) return toast(p.name+' está sem estoque'); cart.push({id:p.id,name:p.name,price_cents:p.price_cents,qty:1}); }
+  if(ex){ if(p.track_stock!==0 && ex.qty>=p.stock) return toast('Sem estoque suficiente de '+p.name); ex.qty++; }
+  else { if(p.track_stock!==0 && p.stock<1) return toast(p.name+' está sem estoque'); cart.push({id:p.id,name:p.name,price_cents:p.price_cents,qty:1}); }
   renderVender();
 };
-window.cartQty=(x,d)=>{ cart[x].qty+=d; if(cart[x].qty<1) cart.splice(x,1); renderVender(); };
+window.cartQty=(x,d)=>{ const p=products.find(y=>y.id===cart[x].id);
+  if(d>0 && p && p.track_stock!==0 && cart[x].qty>=p.stock) return toast('Sem estoque suficiente de '+p.name);
+  cart[x].qty+=d; if(cart[x].qty<1) cart.splice(x,1); renderVender(); };
 window.checkout=()=>{
   const total=cart.reduce((a,i)=>a+i.qty*i.price_cents,0);
   modal(`<h2>Fechar venda • ${money(total)}</h2>
@@ -151,12 +156,12 @@ function renderEstoque(){
     <div class="grow"><div class="t">${esc(p.name)}</div>
     <div class="s">${esc(p.category)} • custo ${money(p.cost_cents)}</div></div>
     <div style="text-align:right"><b style="color:var(--yellow)">${money(p.price_cents)}</b>
-    <div class="s">Estoque ${p.stock}</div></div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}
+    <div class="s">${p.track_stock===0?'Sem controle de estoque':'Estoque '+p.stock}</div></div></button>`).join('')||'<p class="empty">Nenhum produto encontrado.</p>'}
   <button class="btn" onclick="showMovements()">Histórico de movimentações</button>`;
 }
 let photoData='';
 window.editProduct=id=>{
-  const p=products.find(x=>x.id===id)||{name:'',category:'Cerveja',price_cents:0,cost_cents:0,stock:0,min_stock:5,unit:'un',barcode:'',photo:''};
+  const p=products.find(x=>x.id===id)||{name:'',category:'Combos',price_cents:0,cost_cents:0,stock:0,min_stock:5,unit:'un',barcode:'',photo:'',track_stock:0};
   photoData='';
   modal(`<h2>${id?'Editar produto':'Novo produto'}</h2>
   ${p.photo?`<img src="${p.photo}" style="width:120px;height:120px;object-fit:contain;background:#fff;border-radius:14px">`:''}
@@ -166,15 +171,19 @@ window.editProduct=id=>{
   <label>Unidade<input id="f_unit" value="${esc(p.unit)}"></label></div>
   <div class="row"><label>Preço de venda (R$)<input id="f_price" inputmode="decimal" value="${reais(p.price_cents)}"></label>
   <label>Custo (R$)<input id="f_cost" inputmode="decimal" value="${reais(p.cost_cents)}"></label></div>
-  <div class="row"><label>Estoque<input id="f_stock" type="number" value="${p.stock}"></label>
+  <label class="check"><input id="f_track" type="checkbox" ${p.track_stock===0?'':'checked'}
+    onchange="document.getElementById('stockRow').classList.toggle('hidden',!this.checked)">
+    <span>Controlar estoque deste produto</span></label>
+  <p class="hint" style="margin:4px 0 0;font-size:13px">Desmarcado: vende só pelo preço, sem contar estoque (igual ao cardápio).</p>
+  <div class="row ${p.track_stock===0?'hidden':''}" id="stockRow"><label>Estoque<input id="f_stock" type="number" value="${p.stock}"></label>
   <label>Estoque mínimo<input id="f_min" type="number" value="${p.min_stock}"></label></div>
   <label>Código de barras<input id="f_bar" value="${esc(p.barcode)}"></label>
   <button class="btn primary" onclick="saveProduct(${id||0})">Salvar produto</button>
-  ${id?`<h3>Ajustar estoque</h3><div class="row">
+  ${id && p.track_stock!==0?`<h3>Ajustar estoque</h3><div class="row">
     <button class="btn small" onclick="adjustStock(${id},'entrada')">+ Entrada</button>
     <button class="btn small" onclick="adjustStock(${id},'saida')">− Saída</button>
-    <button class="btn small" onclick="adjustStock(${id},'contagem')">Contagem</button></div>
-  <button class="btn danger" onclick="deleteProduct(${id})">Remover produto</button>`:''}
+    <button class="btn small" onclick="adjustStock(${id},'contagem')">Contagem</button></div>`:''}
+  ${id?`<button class="btn danger" onclick="deleteProduct(${id})">Remover produto</button>`:''}
   <button class="btn" onclick="closeModal()">Voltar</button>`);
 };
 window.pickPhoto=input=>{
@@ -192,7 +201,8 @@ window.saveProduct=async id=>{
   try{
     await post('/api/products',{id:id||undefined,name:$('#f_name').value.trim(),category:$('#f_cat').value.trim(),
       unit:$('#f_unit').value.trim(),price_cents:cents($('#f_price').value),cost_cents:cents($('#f_cost').value),
-      stock:+$('#f_stock').value||0,min_stock:+$('#f_min').value||0,barcode:$('#f_bar').value.trim(),photo:photoData});
+      stock:+$('#f_stock').value||0,min_stock:+$('#f_min').value||0,barcode:$('#f_bar').value.trim(),photo:photoData,
+      track_stock:$('#f_track').checked?1:0});
     closeModal(); await loadBase(); toast('Produto salvo!'); renderEstoque();
   }catch(e){ toast(e.message); }
 };
@@ -249,7 +259,7 @@ window.openComanda=id=>{
     ||'<p class="empty">Sem itens ainda.</p>'}
   <h3>Total: ${money(c.total)}</h3>
   ${aberta?`<label>Adicionar produto<select id="ci_prod">
-      ${products.map(p=>`<option value="${p.id}">${esc(p.name)} — ${money(p.price_cents)} (estoque ${p.stock})</option>`).join('')}</select></label>
+      ${products.map(p=>`<option value="${p.id}">${esc(p.name)} — ${money(p.price_cents)}${p.track_stock===0?'':' (estoque '+p.stock+')'}</option>`).join('')}</select></label>
     <button class="btn yellow" onclick="addComandaItem(${id})">Adicionar na comanda</button>
     <label>Fechar cobrando como?<select id="ci_pay">
       <option value="dinheiro">Dinheiro</option><option value="pix">Pix</option>
@@ -425,7 +435,7 @@ window.showSales=async()=>{
   <button class="btn" onclick="go('mais')">Voltar</button>`;
 };
 window.deleteSale=async id=>{
-  if(!confirm('Cancelar esta venda? Os itens voltam pro estoque.')) return;
+  if(!confirm('Cancelar esta venda? Itens com controle de estoque voltam pro estoque.')) return;
   await post('/api/sales/delete',{id}); await loadBase(); showSales();
 };
 function downloadCsv(name,rows){
@@ -447,8 +457,8 @@ window.exportMenu=async()=>{
 window.exportCsv=kind=>{
   const d=window._export;
   if(kind==='estoque') downloadCsv('estoque-panico.csv',
-    [['produto','categoria','preco','custo','estoque','estoque_minimo'],
-     ...d.products.map(p=>[p.name,p.category,reais(p.price_cents),reais(p.cost_cents),p.stock,p.min_stock])]);
+    [['produto','categoria','preco','custo','estoque','estoque_minimo','controla_estoque'],
+     ...d.products.map(p=>[p.name,p.category,reais(p.price_cents),reais(p.cost_cents),p.stock,p.min_stock,p.track_stock===0?'nao':'sim'])]);
   if(kind==='vendas') downloadCsv('vendas-panico.csv',
     [['data','pagamento','total','itens'],
      ...d.sales.map(s=>[s.created_at,s.payment,reais(s.total_cents),s.items.map(i=>i.name+' x'+i.qty).join(', ')])]);

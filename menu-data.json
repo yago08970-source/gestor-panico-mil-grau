@@ -1,0 +1,491 @@
+{
+ "source": "Cardápio fotografado por Yago em 2026-12-28",
+ "version": "menu_cardapio_2026_12_28_v1",
+ "items": [
+  {
+   "name": "Combo Jack — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 23000
+  },
+  {
+   "name": "Combo Jack — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 19500
+  },
+  {
+   "name": "Combo Black Label — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 25000
+  },
+  {
+   "name": "Combo Black Label — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 21500
+  },
+  {
+   "name": "Combo Red Label — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 18000
+  },
+  {
+   "name": "Combo Red Label — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 14500
+  },
+  {
+   "name": "Combo Gold Label — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 33000
+  },
+  {
+   "name": "Combo Ballantines — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 17000
+  },
+  {
+   "name": "Combo Ballantines — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 13500
+  },
+  {
+   "name": "Combo Beefeater — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 18000
+  },
+  {
+   "name": "Combo Beefeater — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 14500
+  },
+  {
+   "name": "Combo Busca Brisa — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 11500
+  },
+  {
+   "name": "Combo Busca Brisa — Opção 2 (4 gelo de saquinho com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 7000
+  },
+  {
+   "name": "Combo Passaport (4 gelo de saquinho com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 8500
+  },
+  {
+   "name": "Combo Cavalo — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 14500
+  },
+  {
+   "name": "Combo Cavalo — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 12000
+  },
+  {
+   "name": "Combo Gin QN — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 10000
+  },
+  {
+   "name": "Combo Gin QN — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 5500
+  },
+  {
+   "name": "Combo Absolut — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 16500
+  },
+  {
+   "name": "Combo Absolut — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 13000
+  },
+  {
+   "name": "Combo Ciroc (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 25500
+  },
+  {
+   "name": "Combo Tanqueray — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 20000
+  },
+  {
+   "name": "Combo Tanqueray — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 16500
+  },
+  {
+   "name": "Combo Smirnoff — Opção 1 (4 gelo de coco + 4 Red Bull)",
+   "category": "Combos",
+   "price_cents": 11000
+  },
+  {
+   "name": "Combo Smirnoff — Opção 2 (com Bally 2L)",
+   "category": "Combos",
+   "price_cents": 7500
+  },
+  {
+   "name": "Combo Chanceler (4 gelo de saquinho com Energético ONE 2L)",
+   "category": "Combos",
+   "price_cents": 5000
+  },
+  {
+   "name": "Combo Black Blend (4 gelo de saquinho com Energético ONE 2L)",
+   "category": "Combos",
+   "price_cents": 3800
+  },
+  {
+   "name": "Dose Black Blend",
+   "category": "Doses",
+   "price_cents": 600
+  },
+  {
+   "name": "Dose Chanceler",
+   "category": "Doses",
+   "price_cents": 800
+  },
+  {
+   "name": "Dose Gin",
+   "category": "Doses",
+   "price_cents": 800
+  },
+  {
+   "name": "Dose Passaport",
+   "category": "Doses",
+   "price_cents": 1000
+  },
+  {
+   "name": "Dose Cavalo",
+   "category": "Doses",
+   "price_cents": 1300
+  },
+  {
+   "name": "Dose Ballatines",
+   "category": "Doses",
+   "price_cents": 1300
+  },
+  {
+   "name": "Dose Red Label",
+   "category": "Doses",
+   "price_cents": 2000
+  },
+  {
+   "name": "Dose Absolut Raspberry",
+   "category": "Doses",
+   "price_cents": 2000
+  },
+  {
+   "name": "Dose Jack Daniels",
+   "category": "Doses",
+   "price_cents": 2500
+  },
+  {
+   "name": "Dose Jack Sabor",
+   "category": "Doses",
+   "price_cents": 3000
+  },
+  {
+   "name": "Dose Velho Barreiro",
+   "category": "Doses",
+   "price_cents": 400
+  },
+  {
+   "name": "Dose Dreher",
+   "category": "Doses",
+   "price_cents": 600
+  },
+  {
+   "name": "Dose Tequila",
+   "category": "Doses",
+   "price_cents": 500
+  },
+  {
+   "name": "Dose São Francisco",
+   "category": "Doses",
+   "price_cents": 600
+  },
+  {
+   "name": "Gin Funk c/ Tampico",
+   "category": "Copão Gin",
+   "price_cents": 1500
+  },
+  {
+   "name": "Gin Funk c/ Bally",
+   "category": "Copão Gin",
+   "price_cents": 1500
+  },
+  {
+   "name": "Gin Mango Loco",
+   "category": "Copão Gin",
+   "price_cents": 2500
+  },
+  {
+   "name": "Copão Gin Tanqueray c/ Red Bull ou Monster",
+   "category": "Copão Gin",
+   "price_cents": 4000
+  },
+  {
+   "name": "Copão Gin Gordon's c/ Red Bull ou Monster",
+   "category": "Copão Gin",
+   "price_cents": 3500
+  },
+  {
+   "name": "Copão Gin Beefeater c/ Red Bull ou Monster",
+   "category": "Copão Gin",
+   "price_cents": 4000
+  },
+  {
+   "name": "Copão Black Blend",
+   "category": "Copão Whisky",
+   "price_cents": 1000
+  },
+  {
+   "name": "Copão Chanceler",
+   "category": "Copão Whisky",
+   "price_cents": 1200
+  },
+  {
+   "name": "Copão Passport",
+   "category": "Copão Whisky",
+   "price_cents": 1800
+  },
+  {
+   "name": "Copão Passport c/ Red Bull",
+   "category": "Copão Whisky",
+   "price_cents": 2800
+  },
+  {
+   "name": "Copão Cavalo Branco",
+   "category": "Copão Whisky",
+   "price_cents": 2000
+  },
+  {
+   "name": "Copão Cavalo Branco c/ Red Bull",
+   "category": "Copão Whisky",
+   "price_cents": 3000
+  },
+  {
+   "name": "Copão Ballatines",
+   "category": "Copão Whisky",
+   "price_cents": 2500
+  },
+  {
+   "name": "Copão Ballatines c/ Red Bull",
+   "category": "Copão Whisky",
+   "price_cents": 3500
+  },
+  {
+   "name": "Copão Red Label",
+   "category": "Copão Whisky",
+   "price_cents": 2500
+  },
+  {
+   "name": "Copão Red Label c/ Red Bull",
+   "category": "Copão Whisky",
+   "price_cents": 3500
+  },
+  {
+   "name": "Copão Jack Daniels",
+   "category": "Copão Whisky",
+   "price_cents": 3500
+  },
+  {
+   "name": "Copão Jack Daniels c/ Red Bull",
+   "category": "Copão Whisky",
+   "price_cents": 4000
+  },
+  {
+   "name": "Copão Jack Daniels Sabor",
+   "category": "Copão Whisky",
+   "price_cents": 4000
+  },
+  {
+   "name": "Copão Jack Daniels Sabor c/ Red Bull",
+   "category": "Copão Whisky",
+   "price_cents": 5000
+  },
+  {
+   "name": "Coca-Cola Lata",
+   "category": "Bebidas",
+   "price_cents": 600
+  },
+  {
+   "name": "Fanta Lata",
+   "category": "Bebidas",
+   "price_cents": 600
+  },
+  {
+   "name": "Del Valle Lata",
+   "category": "Bebidas",
+   "price_cents": 600
+  },
+  {
+   "name": "Coca-Cola 600ml",
+   "category": "Bebidas",
+   "price_cents": 850
+  },
+  {
+   "name": "Tubaína Long Neck",
+   "category": "Bebidas",
+   "price_cents": 800
+  },
+  {
+   "name": "Guaraná 1L",
+   "category": "Bebidas",
+   "price_cents": 850
+  },
+  {
+   "name": "Tampico",
+   "category": "Bebidas",
+   "price_cents": 600
+  },
+  {
+   "name": "Toddynho",
+   "category": "Bebidas",
+   "price_cents": 500
+  },
+  {
+   "name": "Del Valle 1L",
+   "category": "Bebidas",
+   "price_cents": 1500
+  },
+  {
+   "name": "Gatorade",
+   "category": "Bebidas",
+   "price_cents": 800
+  },
+  {
+   "name": "Água",
+   "category": "Bebidas",
+   "price_cents": 300
+  },
+  {
+   "name": "Água com Gás",
+   "category": "Bebidas",
+   "price_cents": 350
+  },
+  {
+   "name": "Seda Solta",
+   "category": "Tabacaria",
+   "price_cents": 50
+  },
+  {
+   "name": "Seda Zomo Branca",
+   "category": "Tabacaria",
+   "price_cents": 500
+  },
+  {
+   "name": "Seda Zomo Marrom",
+   "category": "Tabacaria",
+   "price_cents": 500
+  },
+  {
+   "name": "Sadhu Seda Long",
+   "category": "Tabacaria",
+   "price_cents": 900
+  },
+  {
+   "name": "Seda Smoking",
+   "category": "Tabacaria",
+   "price_cents": 1000
+  },
+  {
+   "name": "Tabaco Acrema",
+   "category": "Tabacaria",
+   "price_cents": 2200
+  },
+  {
+   "name": "Tabaco Amsterdam",
+   "category": "Tabacaria",
+   "price_cents": 2200
+  },
+  {
+   "name": "Tabaco Tá na Mão",
+   "category": "Tabacaria",
+   "price_cents": 2200
+  },
+  {
+   "name": "Piteira Sadhu Slim",
+   "category": "Tabacaria",
+   "price_cents": 600
+  },
+  {
+   "name": "Piteira Sadhu Long",
+   "category": "Tabacaria",
+   "price_cents": 1000
+  },
+  {
+   "name": "Piteira Tonabê",
+   "category": "Tabacaria",
+   "price_cents": 1000
+  },
+  {
+   "name": "Dichavador Coco",
+   "category": "Tabacaria",
+   "price_cents": 800
+  },
+  {
+   "name": "Dichavador Acrílico",
+   "category": "Tabacaria",
+   "price_cents": 2500
+  },
+  {
+   "name": "Paiero",
+   "category": "Tabacaria",
+   "price_cents": 1800
+  },
+  {
+   "name": "Paiero Solto",
+   "category": "Tabacaria",
+   "price_cents": 200
+  },
+  {
+   "name": "Isqueiro Paraguaio",
+   "category": "Utilitários",
+   "price_cents": 400
+  },
+  {
+   "name": "Isqueiro Maçarico",
+   "category": "Utilitários",
+   "price_cents": 1800
+  },
+  {
+   "name": "Isqueiro Bic Grande",
+   "category": "Utilitários",
+   "price_cents": 850
+  },
+  {
+   "name": "Isqueiro Bic Pequeno",
+   "category": "Utilitários",
+   "price_cents": 650
+  },
+  {
+   "name": "Tesoura",
+   "category": "Utilitários",
+   "price_cents": 2000
+  },
+  {
+   "name": "Cuia",
+   "category": "Utilitários",
+   "price_cents": 2000
+  },
+  {
+   "name": "Piteira Filtro",
+   "category": "Utilitários",
+   "price_cents": 1000
+  },
+  {
+   "name": "Bag Preta Lisa",
+   "category": "Utilitários",
+   "price_cents": 3500
+  },
+  {
+   "name": "Bag Tonabê",
+   "category": "Utilitários",
+   "price_cents": 4500
+  }
+ ]
+}

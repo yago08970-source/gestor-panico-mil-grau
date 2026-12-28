@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created_at TEXT);
 CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT,
  price_cents INTEGER, cost_cents INTEGER, stock INTEGER, min_stock INTEGER, unit TEXT, barcode TEXT,
- photo_mime TEXT, photo_b64 TEXT, active INTEGER DEFAULT 1, created_at TEXT);
+ photo_mime TEXT, photo_b64 TEXT, active INTEGER DEFAULT 1, created_at TEXT,
+ track_stock INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, notes TEXT, active INTEGER DEFAULT 1, created_at TEXT);
 CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, total_cents INTEGER,
  payment TEXT, customer_id INTEGER, comanda_id INTEGER, notes TEXT);
@@ -35,6 +36,13 @@ CREATE TABLE IF NOT EXISTS stock_movements(id INTEGER PRIMARY KEY AUTOINCREMENT,
 CREATE TABLE IF NOT EXISTS cash_closings(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT,
  period_start TEXT, expected_cents INTEGER, counted_cents INTEGER, diff_cents INTEGER, notes TEXT);
 `);
+// Migração segura em banco já existente: produto sem controle de estoque.
+{
+  const cols = db.prepare('PRAGMA table_info(products)').all().map(c => c.name);
+  if (!cols.includes('track_stock'))
+    db.exec('ALTER TABLE products ADD COLUMN track_stock INTEGER DEFAULT 1');
+  db.exec('UPDATE products SET track_stock=1 WHERE track_stock IS NULL');
+}
 const now = () => new Date().toISOString();
 const getSet = k => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? r.value : ''; };
 const setSet = (k, v) => db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v ?? ''));
@@ -68,6 +76,37 @@ function seed() {
 }
 seed();
 
+// Cardápio real fotografado em 2026-12-28: só preço, sem controle de estoque.
+// Roda uma única vez (chave em settings); redeploy não duplica nem apaga nada.
+function migrateMenu() {
+  const KEY = 'menu_cardapio_2026_12_28_v1';
+  if (getSet(KEY)) return;
+  const menu = JSON.parse(fs.readFileSync(path.join(ROOT, 'menu-data.json'), 'utf8'));
+  const seedData = JSON.parse(fs.readFileSync(path.join(ROOT, 'seed-data.json'), 'utf8'));
+  db.exec('BEGIN');
+  try {
+    // Desativa só os 36 genéricos exatos do seed (nome+categoria), sem apagar histórico.
+    const deact = db.prepare('UPDATE products SET active=0 WHERE active=1 AND name=? AND category=?');
+    let deactivated = 0;
+    for (const p of seedData.products) deactivated += deact.run(p.name, p.category).changes;
+    const find = db.prepare('SELECT id, active FROM products WHERE name=? AND category=? ORDER BY active DESC, id ASC LIMIT 1');
+    const ins = db.prepare(`INSERT INTO products(name,category,price_cents,cost_cents,stock,min_stock,unit,barcode,
+      photo_mime,photo_b64,active,created_at,track_stock) VALUES(?,?,?,0,0,0,'un','','','',1,?,0)`);
+    let inserted = 0;
+    for (const it of menu.items) {
+      const ex = find.get(it.name, it.category);
+      if (ex && ex.active) continue; // já existe ativo: não duplica, não mexe no preço dela
+      if (ex) { // existia desativado: reativa como item do cardápio, sem controle
+        db.prepare('UPDATE products SET active=1, track_stock=0, price_cents=? WHERE id=?').run(it.price_cents, ex.id);
+      } else { ins.run(it.name, it.category, it.price_cents, now()); inserted++; }
+    }
+    setSet(KEY, now());
+    db.exec('COMMIT');
+    console.log(`Cardápio 2026-12-28: ${inserted} itens inseridos sem controle de estoque, ${deactivated} genéricos desativados`);
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+migrateMenu();
+
 function hashPw(pw, salt) { return crypto.scryptSync(pw, salt, 64).toString('hex'); }
 function checkPw(pw) {
   const salt = getSet('pw_salt'), hash = getSet('pw_hash');
@@ -100,6 +139,7 @@ function body(req) {
 }
 const prodOut = p => ({ id:p.id, name:p.name, category:p.category, price_cents:p.price_cents, cost_cents:p.cost_cents,
   stock:p.stock, min_stock:p.min_stock, unit:p.unit, barcode:p.barcode || '',
+  track_stock: p.track_stock === 0 ? 0 : 1,
   photo: p.photo_b64 ? `data:${p.photo_mime || 'image/jpeg'};base64,${p.photo_b64}` : '' });
 function fiadoBalance(cid) {
   const d = db.prepare("SELECT COALESCE(SUM(total_cents),0) s FROM sales WHERE payment='fiado' AND customer_id=?").get(cid).s;
@@ -112,15 +152,20 @@ function dashboard() {
   const sum = (from) => db.prepare('SELECT COALESCE(SUM(total_cents),0) s, COUNT(*) c FROM sales WHERE created_at>=?').get(from.toISOString());
   const all = db.prepare('SELECT COALESCE(SUM(total_cents),0) s, COUNT(*) c FROM sales').get();
   const items = db.prepare('SELECT COALESCE(SUM(qty),0) q, COALESCE(SUM((price_cents-cost_cents)*qty),0) profit FROM sale_items').get();
-  const stock = db.prepare('SELECT COUNT(*) c, COALESCE(SUM(stock),0) units, COALESCE(SUM(stock*price_cents),0) value FROM products WHERE active=1').get();
-  const low = db.prepare('SELECT * FROM products WHERE active=1 AND stock<=min_stock ORDER BY stock ASC LIMIT 20').all().map(prodOut);
+  // Só produto COM controle entra em itens/valor em estoque e alerta de reposição.
+  const stock = db.prepare(`SELECT (SELECT COUNT(*) FROM products WHERE active=1) c,
+    (SELECT COUNT(*) FROM products WHERE active=1 AND track_stock=0) noctl,
+    COALESCE(SUM(stock),0) units, COALESCE(SUM(stock*price_cents),0) value
+    FROM products WHERE active=1 AND track_stock=1`).get();
+  const low = db.prepare('SELECT * FROM products WHERE active=1 AND track_stock=1 AND stock<=min_stock ORDER BY stock ASC LIMIT 20').all().map(prodOut);
   const open = db.prepare("SELECT COUNT(*) c FROM comandas WHERE status='aberta'").get().c;
   const debtors = db.prepare('SELECT id FROM customers WHERE active=1').all().map(r => fiadoBalance(r.id)).filter(v => v > 0);
   const top = db.prepare('SELECT name, SUM(qty) qty, SUM(qty*price_cents) total FROM sale_items GROUP BY name ORDER BY qty DESC LIMIT 5').all();
   const t = sum(today), mo = sum(month);
   return { salesToday:t.s, salesTodayCount:t.c, salesMonth:mo.s, salesTotal:all.s, salesCount:all.c,
     unitsSold:items.q, profit:items.profit, margin: all.s ? Math.round(items.profit/all.s*100) : 0,
-    ticket: all.c ? Math.round(all.s/all.c) : 0, products:stock.c, stockUnits:stock.units, stockValue:stock.value,
+    ticket: all.c ? Math.round(all.s/all.c) : 0, products:stock.c, noStockControl:stock.noctl,
+    stockUnits:stock.units, stockValue:stock.value,
     lowStock:low, openComandas:open, fiadoPending:debtors.reduce((a,b)=>a+b,0), debtors:debtors.length, top };
 }
 function cashSummary() {
@@ -139,7 +184,8 @@ function makeSale(items, payment, customerId, comandaId, notes) {
     const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(it.product_id);
     if (!p) throw new Error('Produto não encontrado');
     const qty = Math.max(1, parseInt(it.qty) || 1);
-    if (p.stock < qty) throw new Error(`Estoque insuficiente: ${p.name} tem ${p.stock}`);
+    // Sem controle de estoque: vende sempre, sem bloquear por estoque zero.
+    if (p.track_stock !== 0 && p.stock < qty) throw new Error(`Estoque insuficiente: ${p.name} tem ${p.stock}`);
     total += p.price_cents * qty;
     lines.push({ p, qty });
   }
@@ -150,10 +196,12 @@ function makeSale(items, payment, customerId, comandaId, notes) {
   for (const { p, qty } of lines) {
     db.prepare('INSERT INTO sale_items(sale_id,product_id,name,qty,price_cents,cost_cents,category) VALUES(?,?,?,?,?,?,?)')
       .run(s.lastInsertRowid, p.id, p.name, qty, p.price_cents, p.cost_cents, p.category);
-    const after = p.stock - qty;
-    db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, p.id);
-    db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
-      .run(p.id, 'saida', -qty, after, now(), 'Venda #' + s.lastInsertRowid);
+    if (p.track_stock !== 0) { // sem controle não baixa estoque nem gera movimento
+      const after = p.stock - qty;
+      db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, p.id);
+      db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+        .run(p.id, 'saida', -qty, after, now(), 'Venda #' + s.lastInsertRowid);
+    }
   }
   return { id: s.lastInsertRowid, total };
 }
@@ -164,8 +212,11 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const pth = url.pathname;
     if (pth === '/api/health') {
-      const st = db.prepare('SELECT COUNT(*) c, COALESCE(SUM(stock),0) u FROM products WHERE active=1').get();
+      const st = db.prepare(`SELECT (SELECT COUNT(*) FROM products WHERE active=1) c,
+        (SELECT COUNT(*) FROM products WHERE active=1 AND track_stock=0) noctl,
+        COALESCE(SUM(stock),0) u FROM products WHERE active=1 AND track_stock=1`).get();
       return send(res, 200, { ok:true, app:'gestor-panico-mil-grau', products:st.c, stockUnits:st.u,
+        menuItems:st.noctl, noStockControl:st.noctl,
         passwordSet: !!getSet('pw_hash'), dbInVolume: !!VOLUME && DB_PATH.startsWith(VOLUME),
         dbFile: path.basename(DB_PATH) });
     }
@@ -214,20 +265,23 @@ const server = http.createServer(async (req, res) => {
           if (b.id) {
             const cur = db.prepare('SELECT * FROM products WHERE id=?').get(b.id);
             if (!cur) return send(res, 404, { error:'Produto não encontrado.' });
+            const track = b.track_stock === undefined ? (cur.track_stock === 0 ? 0 : 1) : (b.track_stock ? 1 : 0);
             db.prepare(`UPDATE products SET name=?,category=?,price_cents=?,cost_cents=?,stock=?,min_stock=?,unit=?,barcode=?,
-              photo_mime=?,photo_b64=? WHERE id=?`).run(b.name, b.category||'Geral', b.price_cents|0, b.cost_cents|0,
+              photo_mime=?,photo_b64=?,track_stock=? WHERE id=?`).run(b.name, b.category||'Geral', b.price_cents|0, b.cost_cents|0,
               b.stock|0, b.min_stock|0, b.unit||'un', b.barcode||'',
-              photo_b64 ? photo_mime : cur.photo_mime, photo_b64 || cur.photo_b64, b.id);
-            if ((b.stock|0) !== cur.stock)
+              photo_b64 ? photo_mime : cur.photo_mime, photo_b64 || cur.photo_b64, track, b.id);
+            if (track && (b.stock|0) !== cur.stock)
               db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
                 .run(b.id,'contagem',(b.stock|0)-cur.stock,b.stock|0,now(),'Edição do produto');
             return send(res, 200, { ok:true, id:b.id });
           }
-          const r = db.prepare(`INSERT INTO products(name,category,price_cents,cost_cents,stock,min_stock,unit,barcode,photo_mime,photo_b64,active,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,1,?)`).run(b.name, b.category||'Geral', b.price_cents|0, b.cost_cents|0, b.stock|0,
-            b.min_stock|0, b.unit||'un', b.barcode||'', photo_mime, photo_b64, now());
-          db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
-            .run(r.lastInsertRowid,'entrada',b.stock|0,b.stock|0,now(),'Cadastro do produto');
+          const track = b.track_stock === undefined ? 1 : (b.track_stock ? 1 : 0);
+          const r = db.prepare(`INSERT INTO products(name,category,price_cents,cost_cents,stock,min_stock,unit,barcode,photo_mime,photo_b64,active,created_at,track_stock)
+            VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)`).run(b.name, b.category||'Geral', b.price_cents|0, b.cost_cents|0, b.stock|0,
+            b.min_stock|0, b.unit||'un', b.barcode||'', photo_mime, photo_b64, now(), track);
+          if (track)
+            db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+              .run(r.lastInsertRowid,'entrada',b.stock|0,b.stock|0,now(),'Cadastro do produto');
           return send(res, 200, { ok:true, id:r.lastInsertRowid });
         }
         const rows = db.prepare('SELECT * FROM products WHERE active=1 ORDER BY category, name').all();
@@ -240,6 +294,7 @@ const server = http.createServer(async (req, res) => {
       if (pth === '/api/stock/adjust' && req.method === 'POST') {
         const p = db.prepare('SELECT * FROM products WHERE id=?').get(b.id);
         if (!p) return send(res, 404, { error:'Produto não encontrado.' });
+        if (p.track_stock === 0) return send(res, 400, { error:'Produto sem controle de estoque. Ative o controle no cadastro para ajustar.' });
         let after;
         if (b.type === 'contagem') after = Math.max(0, b.qty|0);
         else if (b.type === 'entrada') after = p.stock + Math.abs(b.qty|0);
@@ -268,7 +323,7 @@ const server = http.createServer(async (req, res) => {
         const items = db.prepare('SELECT * FROM sale_items WHERE sale_id=?').all(b.id);
         for (const it of items) {
           const p = db.prepare('SELECT * FROM products WHERE id=?').get(it.product_id);
-          if (p) { const after = p.stock + it.qty;
+          if (p && p.track_stock !== 0) { const after = p.stock + it.qty;
             db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, p.id);
             db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
               .run(p.id,'entrada',it.qty,after,now(),'Cancelamento da venda #' + b.id); }
@@ -322,7 +377,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (pth === '/api/comandas/item' && req.method === 'POST') {
         const c = db.prepare("SELECT * FROM comandas WHERE id=? AND status='aberta'").get(b.comanda_id);
-        const p = db.prepare('SELECT * FROM products WHERE id=?').get(b.product_id);
+        const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(b.product_id);
         if (!c || !p) return send(res, 404, { error:'Comanda ou produto não encontrado.' });
         const ex = db.prepare('SELECT * FROM comanda_items WHERE comanda_id=? AND product_id=?').get(b.comanda_id, b.product_id);
         if (ex) db.prepare('UPDATE comanda_items SET qty=qty+? WHERE id=?').run(Math.max(1,b.qty|0||1), ex.id);
@@ -382,7 +437,7 @@ const server = http.createServer(async (req, res) => {
       if (pth === '/api/cash/closings')
         return send(res, 200, { closings: db.prepare('SELECT * FROM cash_closings ORDER BY id DESC LIMIT 30').all() });
       if (pth === '/api/export') {
-        const products = db.prepare('SELECT id,name,category,price_cents,cost_cents,stock,min_stock,unit FROM products WHERE active=1 ORDER BY name').all();
+        const products = db.prepare('SELECT id,name,category,price_cents,cost_cents,stock,min_stock,unit,track_stock FROM products WHERE active=1 ORDER BY name').all();
         const sales = db.prepare('SELECT * FROM sales ORDER BY id').all();
         for (const s of sales) s.items = db.prepare('SELECT name,qty,price_cents FROM sale_items WHERE sale_id=?').all(s.id);
         const customers = db.prepare('SELECT * FROM customers WHERE active=1 ORDER BY name').all()
