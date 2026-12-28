@@ -60,3 +60,16 @@ Para voltar a um backup:
    (de `/data/backups/` ou do arquivo baixado no celular).
 5. Suba o serviço de novo e confira `/api/health` e o fiado na tela.
    A senha volta a ser a da época do backup restaurado.
+
+## Pedido online pelo WhatsApp
+Página pública (sem senha) em `/pedido`
+(produção: https://gestor-panico-mil-grau-production.up.railway.app/pedido):
+o cliente vê o catálogo ativo com foto e preço, monta o carrinho, preenche
+nome, entrega/retirada, endereço e observação, e toca em "Enviar pedido no
+WhatsApp" — abre o WhatsApp dele com o pedido pronto para o número da adega
+(15) 99190-4165 (`wa.me/5515991904165`), e ele aperta enviar por lá.
+O endpoint público `GET /api/pedido/catalogo` expõe só produtos ativos
+(nome, categoria, preço, foto); fiado, vendas, clientes, comandas, caixa,
+senha e backup continuam só com login, e nenhum dado do cliente é gravado
+no servidor. No gestor, o link para compartilhar fica em Mais → "Pedido
+online pelo WhatsApp", com botão de copiar.

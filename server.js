@@ -189,6 +189,43 @@ function migrateMenuImagesV2() {
 }
 migrateMenuImagesV2();
 
+// Correção de fotos erradas (2026-12-28, auditoria pedida pelo Yago):
+// product-images.json v3 traz "replaces" só dos itens corrigidos, com o
+// SHA-256 da foto antiga que NÓS colocamos. A troca só acontece se a foto
+// atual for exatamente essa (hash igual), estiver vazia ou for ilustração —
+// foto manual colocada pela dona tem hash diferente e nunca é sobrescrita.
+// Roda uma vez (chave em settings), idempotente, sem mexer em preço, venda,
+// fiado, comanda, senha nem backup. Banco novo já nasce com a foto certa
+// pela v1 e aqui não muda nada.
+function migrateMenuImagesV3() {
+  const KEY = 'menu_imagens_2026_12_28_v3';
+  if (getSet(KEY)) return;
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'product-images.json'), 'utf8'));
+  const replaces = data.replaces || {};
+  db.exec('BEGIN');
+  try {
+    const find = db.prepare('SELECT id, photo_mime, photo_b64 FROM products WHERE name=? AND category=?');
+    const upd = db.prepare('UPDATE products SET photo_mime=?, photo_b64=? WHERE id=?');
+    let changed = 0, preserved = 0;
+    for (const [key, rep] of Object.entries(replaces)) {
+      const i = key.lastIndexOf('|');
+      const img = data.images[rep.image];
+      if (!img) continue;
+      for (const p of find.all(key.slice(0, i), key.slice(i + 1))) {
+        const curHash = p.photo_b64
+          ? crypto.createHash('sha256').update(p.photo_b64).digest('hex') : '';
+        if (!p.photo_b64 || p.photo_mime === 'image/svg+xml' || curHash === rep.old_sha256) {
+          if (p.photo_b64 !== img.b64) { upd.run(img.mime, img.b64, p.id); changed++; }
+        } else preserved++; // foto manual/diferente: não toca
+      }
+    }
+    setSet(KEY, now());
+    db.exec('COMMIT');
+    console.log(`Correção de fotos do cardápio: ${changed} atualizados, ${preserved} fotos manuais preservadas`);
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+migrateMenuImagesV3();
+
 // ===== Backup automático contra perda de dados (fiado, vendas, comandas) =====
 // Cópia consistente do banco inteiro (VACUUM INTO) numa pasta "backups" ao lado
 // do banco — em produção, dentro do volume (/data/backups). Roda no boot, a
@@ -395,6 +432,21 @@ const server = http.createServer(async (req, res) => {
         passwordSet: !!getSet('pw_hash'), dbInVolume: !!VOLUME && DB_PATH.startsWith(VOLUME),
         lastBackupAt: backupStatus().lastBackupAt,
         dbFile: path.basename(DB_PATH) });
+    }
+    // Catálogo público do pedido online (/pedido): SOMENTE produtos ativos
+    // (nome, categoria, preço, foto). Nada de fiado, venda, cliente, comanda,
+    // caixa, senha ou backup — e nenhum dado do cliente é gravado aqui; o
+    // pedido vai só pela mensagem de WhatsApp que o próprio cliente envia.
+    if (pth === '/api/pedido/catalogo') {
+      const rows = db.prepare('SELECT id,name,category,price_cents,photo_mime,photo_b64 FROM products WHERE active=1 ORDER BY category, name').all();
+      return send(res, 200, {
+        store: { name: getSet('storeName') || 'Adega Pânico Mil Grau',
+          address: getSet('address') || 'Rua Thomaz Cardoso, 445 - Boituva/SP',
+          instagram: getSet('instagram') || '@panico_mil_grau' },
+        whatsapp: '5515991904165',
+        products: rows.map(p => ({ id:p.id, name:p.name, category:p.category, price_cents:p.price_cents,
+          photo: p.photo_b64 ? `data:${p.photo_mime || 'image/jpeg'};base64,${p.photo_b64}` : '' })),
+      });
     }
     if (pth.startsWith('/api/')) {
       const b = req.method === 'POST' ? await body(req) : {};
@@ -644,13 +696,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, { error:'Rota não encontrada.' });
     }
     // estáticos
-    let file = pth === '/' ? '/index.html' : pth;
+    let file = pth === '/' ? '/index.html' : pth === '/pedido' ? '/pedido.html' : pth;
     const full = path.join(ROOT, 'public', path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
     if (!full.startsWith(path.join(ROOT, 'public')) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
       res.writeHead(404, {'Content-Type':'text/plain; charset=utf-8'}); return res.end('Não encontrado');
     }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream',
-      'Cache-Control': file === '/index.html' ? 'no-cache' : 'public, max-age=3600' });
+      'Cache-Control': (file === '/index.html' || file === '/pedido.html') ? 'no-cache' : 'public, max-age=3600' });
     fs.createReadStream(full).pipe(res);
   } catch (e) {
     console.error(e);

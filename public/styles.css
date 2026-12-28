@@ -74,3 +74,22 @@ td,th{padding:9px 6px;border-bottom:1px solid var(--border);text-align:left}
 td:last-child,th:last-child{text-align:right}
 .empty{color:var(--muted);text-align:center;padding:26px 10px;font-weight:600}
 @media(max-width:380px){.brand.small{font-size:34px}.ghost{width:52px;height:52px}.card .value{font-size:20px}}
+/* Pedido online (/pedido) — mesma cara neutra do gestor */
+body.pedido-body{padding-bottom:96px}
+.pedido-prod{cursor:default;display:flex;flex-direction:column}
+.pedido-add{margin-top:auto;padding:12px;font-size:15px}
+.qty-row{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:auto;padding-top:8px}
+.qty-row.small{margin-top:0;padding-top:0;gap:8px}
+.qty-btn{width:48px;height:48px;border-radius:14px;border:2px solid var(--pink);background:#f0dbe8;color:var(--pink-dark);font-size:24px;font-weight:800;cursor:pointer;flex:none}
+.qty-row.small .qty-btn{width:40px;height:40px;font-size:20px}
+.pedido-cart{margin-top:18px}
+.pedido-line{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+.pedido-line .grow{flex:1;min-width:0}
+.pedido-line .t{font-weight:700}
+.pedido-line .s{color:var(--muted);font-size:13px;font-weight:600}
+.pedido-total{display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:800;padding:14px 0 4px}
+.btn.whatsapp{background:#1faa55;border-color:#178a44;color:#fff}
+.pedido-cartbar{position:fixed;left:12px;right:12px;bottom:12px;z-index:40;background:#171021;color:#fff;border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:12px;box-shadow:0 8px 24px rgba(23,16,33,.35);font-weight:800}
+.pedido-cartbar span{flex:1;min-width:0}
+.pedido-cartbar button{background:#1faa55;color:#fff;border:0;border-radius:12px;padding:12px 16px;font-size:15px;font-weight:800;cursor:pointer;min-height:48px}
+.link-box{word-break:break-all;background:#f8f5ef;border:2px solid var(--border-strong);border-radius:12px;padding:12px;font-weight:700;font-size:14px;margin-top:8px}

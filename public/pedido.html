@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e3ddd0">
+<meta name="description" content="Faça seu pedido online na Adega Pânico Mil Grau e envie pelo WhatsApp.">
+<title>Pedido online — Adega Pânico Mil Grau</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css?v=pedido20261228">
+</head>
+<body class="pedido-body">
+<header>
+  <img id="headGhost" class="ghost" alt="The Ghost">
+  <div class="head-mid">
+    <h1 class="brand small">PÂNICO</h1>
+    <p class="sub">ADEGA E TABACARIA</p>
+    <p class="tags">WHISKY • CARVÃO • GELO • GIN</p>
+  </div>
+  <img id="headGhost2" class="ghost" alt="The Ghost">
+</header>
+<main id="pedidoMain">
+  <div class="hero">
+    <img id="heroGhost" class="ghost" alt="The Ghost — logo da Pânico">
+    <div>
+      <h2 style="margin:0">Pedido online</h2>
+      <p>Adega Pânico Mil Grau<br>Rua Thomaz Cardoso, 445 - Boituva/SP • @panico_mil_grau</p>
+      <p>Monte seu pedido aqui e envie pelo WhatsApp. Vai abrir seu WhatsApp com o pedido pronto — é só apertar enviar.</p>
+    </div>
+  </div>
+  <input id="busca" class="search" type="search" placeholder="Buscar produto…">
+  <div id="chips" class="chips"></div>
+  <div id="catalogo"><p class="empty">Carregando produtos…</p></div>
+
+  <section id="carrinho" class="card pedido-cart">
+    <h2 style="margin-top:0">Seu pedido</h2>
+    <div id="cartItems"><p class="empty">Nenhum item ainda. Toque em “Adicionar” nos produtos acima.</p></div>
+    <div class="pedido-total"><span>Total</span><b id="cartTotal">R$ 0,00</b></div>
+
+    <label>Seu nome<input id="cliNome" type="text" autocomplete="name" placeholder="Nome"></label>
+    <label>Entrega ou retirada?
+      <select id="cliTipo">
+        <option value="entrega">Entrega</option>
+        <option value="retirada">Retirada na adega</option>
+      </select>
+    </label>
+    <label id="enderecoWrap">Endereço de entrega<input id="cliEndereco" type="text" autocomplete="street-address" placeholder="Rua, número, bairro"></label>
+    <label>Forma de pagamento
+      <select id="cliPagamento">
+        <option value="Pix">Pix</option>
+        <option value="Dinheiro">Dinheiro</option>
+        <option value="Cartão">Cartão</option>
+        <option value="Combinar no WhatsApp">Combinar no WhatsApp</option>
+      </select>
+    </label>
+    <label>Observação (opcional)<textarea id="cliObs" rows="2" placeholder="Ex.: gelo separado, troco para R$ 100…"></textarea></label>
+    <p id="pedidoErr" class="err"></p>
+    <button id="enviarWhats" class="btn whatsapp big-btn" type="button">Enviar pedido no WhatsApp</button>
+    <p class="hint" style="text-align:center">Ao tocar, abre o seu WhatsApp com o pedido pronto para a adega. É só apertar enviar por lá.</p>
+  </section>
+  <p class="addr" style="text-align:center">Adega Pânico Mil Grau • Rua Thomaz Cardoso, 445 - Boituva/SP • @panico_mil_grau<br>Venda de bebida alcoólica proibida para menores de 18 anos.</p>
+</main>
+<div id="cartBar" class="pedido-cartbar hidden">
+  <span id="cartBarText"></span>
+  <button id="cartBarBtn" type="button">Ver pedido</button>
+</div>
+<script src="/ghost-data.js"></script>
+<script src="/pedido.js?v=pedido20261228"></script>
+</body>
+</html>

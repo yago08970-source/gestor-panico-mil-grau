@@ -348,6 +348,13 @@ function renderMais(){
     <button class="btn primary" onclick="downloadFullBackup()">Baixar backup completo</button>
     <p class="hint" style="margin-top:8px">Guarda tudo num arquivo só. Baixe de vez em quando e guarde no celular ou mande pra você no WhatsApp — assim, mesmo se o servidor der problema, o fiado não se perde.</p>
   </div>
+  <div class="card" style="margin-top:14px">
+    <div class="label">Pedido online pelo WhatsApp</div>
+    <p class="hint" style="margin-top:6px">Manda esse link pros clientes: eles montam o pedido e cai direto no WhatsApp da adega (15) 99190-4165.</p>
+    <div class="link-box" id="pedidoLink">https://gestor-panico-mil-grau-production.up.railway.app/pedido</div>
+    <button class="btn primary" onclick="copyPedidoLink()">Copiar link do pedido</button>
+    <button class="btn" onclick="window.open('https://gestor-panico-mil-grau-production.up.railway.app/pedido','_blank')">Abrir página de pedidos</button>
+  </div>
   <button class="btn" onclick="exportMenu()">Exportar backup (CSV)</button>
   <button class="btn" onclick="showSettings()">Configurações da loja</button>
   <button class="btn" onclick="changePassword()">Trocar a senha</button>
@@ -381,6 +388,16 @@ window.downloadFullBackup=async()=>{
     toast('Backup completo baixado! Guarda esse arquivo.');
     loadBackupStatus();
   }catch(e){ toast(e.message); }
+};
+window.copyPedidoLink=async()=>{
+  const link='https://gestor-panico-mil-grau-production.up.railway.app/pedido';
+  try{ await navigator.clipboard.writeText(link); toast('Link do pedido copiado! Cola no WhatsApp pros clientes.'); }
+  catch{
+    const ta=document.createElement('textarea'); ta.value=link; document.body.appendChild(ta);
+    ta.select(); try{ document.execCommand('copy'); toast('Link do pedido copiado!'); }
+    catch{ toast('Não consegui copiar — segura o dedo no link pra copiar.'); }
+    ta.remove();
+  }
 };
 window.logout=async()=>{ await post('/api/auth/logout'); showLogin(); };
 window.changePassword=()=>{
