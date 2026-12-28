@@ -61,15 +61,36 @@ Para voltar a um backup:
 5. Suba o serviço de novo e confira `/api/health` e o fiado na tela.
    A senha volta a ser a da época do backup restaurado.
 
-## Pedido online pelo WhatsApp
+## Pedido online pelo WhatsApp (interligado com o gestor)
 Página pública (sem senha) em `/pedido`
 (produção: https://gestor-panico-mil-grau-production.up.railway.app/pedido):
-o cliente vê o catálogo ativo com foto e preço, monta o carrinho, preenche
-nome, entrega/retirada, endereço e observação, e toca em "Enviar pedido no
-WhatsApp" — abre o WhatsApp dele com o pedido pronto para o número da adega
-(15) 99190-4165 (`wa.me/5515991904165`), e ele aperta enviar por lá.
-O endpoint público `GET /api/pedido/catalogo` expõe só produtos ativos
-(nome, categoria, preço, foto); fiado, vendas, clientes, comandas, caixa,
-senha e backup continuam só com login, e nenhum dado do cliente é gravado
-no servidor. No gestor, o link para compartilhar fica em Mais → "Pedido
+abas grandes do jeito que o cliente pensa (Cervejas, Com álcool, Sem álcool,
+Tabacaria, Utilitários), busca, bolinha flutuante do carrinho com contador e
+animação ao adicionar, carrinho com foto/quantidade e finalização com nome,
+entrega (rua, número, bairro) ou retirada, pagamento (Pix, dinheiro com
+"precisa de troco?", cartão ou combinar) e observação.
+
+Ao tocar em **"Enviar pedido no WhatsApp"**, duas coisas acontecem:
+1. O pedido é **gravado no banco** (`online_orders`/`online_order_items`,
+   status `novo`, preço e total sempre recalculados pelo servidor) e aparece
+   na aba **Pedidos** do gestor, com badge de novos no menu e card no Painel.
+2. Abre o WhatsApp do cliente com a mensagem pronta (com número do pedido,
+   itens, total, endereço, pagamento e troco) para o número da adega
+   (15) 99190-4165 (`wa.me/5515991904165`), e ele aperta enviar por lá.
+
+Se o cliente desistir de apertar enviar lá no WhatsApp, o pedido fica
+registrado como `novo` mesmo assim — por isso o dono confere no WhatsApp
+antes de aceitar. Na aba Pedidos dá para **aceitar**, **cancelar** (não
+lança nada) e **concluir**: concluir lança a venda no caixa **uma única
+vez** (idempotente pelo status; concluir de novo não duplica), com os
+preços do pedido. Se o pagamento era "combinar no WhatsApp", o gestor pede
+a forma (Pix/dinheiro/cartão) ao concluir. Pedido concluído não cancela
+pela aba Pedidos — desfaz cancelando a venda em Mais → Vendas recentes.
+
+Segurança: `GET /api/pedido/catalogo` expõe só produtos ativos (nome,
+categoria, aba, preço, foto); `POST /api/pedido/criar` valida itens,
+quantidades e campos, ignora preço vindo do cliente e tem freio de
+20 pedidos/10min por IP. Listar/aceitar/concluir/cancelar pedidos é só
+logado. Fiado, vendas, clientes, comandas, caixa, senha e backup continuam
+só com login. No gestor, o link para compartilhar fica em Mais → "Pedido
 online pelo WhatsApp", com botão de copiar.

@@ -35,6 +35,12 @@ CREATE TABLE IF NOT EXISTS stock_movements(id INTEGER PRIMARY KEY AUTOINCREMENT,
  type TEXT, qty INTEGER, stock_after INTEGER, created_at TEXT, notes TEXT);
 CREATE TABLE IF NOT EXISTS cash_closings(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT,
  period_start TEXT, expected_cents INTEGER, counted_cents INTEGER, diff_cents INTEGER, notes TEXT);
+CREATE TABLE IF NOT EXISTS online_orders(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT,
+ customer_name TEXT, fulfillment TEXT, street TEXT, number TEXT, neighborhood TEXT,
+ payment TEXT, change_for_cents INTEGER, notes TEXT, total_cents INTEGER,
+ status TEXT DEFAULT 'novo', sale_id INTEGER, decided_at TEXT);
+CREATE TABLE IF NOT EXISTS online_order_items(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER,
+ product_id INTEGER, name TEXT, category TEXT, qty INTEGER, price_cents INTEGER, cost_cents INTEGER);
 `);
 // Migração segura em banco já existente: produto sem controle de estoque.
 {
@@ -371,6 +377,7 @@ function dashboard() {
     FROM products WHERE active=1 AND track_stock=1`).get();
   const low = db.prepare('SELECT * FROM products WHERE active=1 AND track_stock=1 AND stock<=min_stock ORDER BY stock ASC LIMIT 20').all().map(prodOut);
   const open = db.prepare("SELECT COUNT(*) c FROM comandas WHERE status='aberta'").get().c;
+  const newOrders = db.prepare("SELECT COUNT(*) c FROM online_orders WHERE status='novo'").get().c;
   const debtors = db.prepare('SELECT id FROM customers WHERE active=1').all().map(r => fiadoBalance(r.id)).filter(v => v > 0);
   const top = db.prepare('SELECT name, SUM(qty) qty, SUM(qty*price_cents) total FROM sale_items GROUP BY name ORDER BY qty DESC LIMIT 5').all();
   const t = sum(today), mo = sum(month);
@@ -378,7 +385,7 @@ function dashboard() {
     unitsSold:items.q, profit:items.profit, margin: all.s ? Math.round(items.profit/all.s*100) : 0,
     ticket: all.c ? Math.round(all.s/all.c) : 0, products:stock.c, noStockControl:stock.noctl,
     stockUnits:stock.units, stockValue:stock.value,
-    lowStock:low, openComandas:open, fiadoPending:debtors.reduce((a,b)=>a+b,0), debtors:debtors.length, top };
+    lowStock:low, openComandas:open, newOrders, fiadoPending:debtors.reduce((a,b)=>a+b,0), debtors:debtors.length, top };
 }
 function cashSummary() {
   const last = db.prepare('SELECT * FROM cash_closings ORDER BY id DESC LIMIT 1').get();
@@ -418,6 +425,143 @@ function makeSale(items, payment, customerId, comandaId, notes) {
   return { id: s.lastInsertRowid, total };
 }
 
+// ===== Pedido online interligado com o gestor (2026-12-28) =====
+// O cliente monta o pedido em /pedido e toca em "Enviar pedido no WhatsApp":
+// nesse clique o pedido é GRAVADO aqui (status 'novo') e o WhatsApp abre com
+// a mensagem pronta. Se o cliente desistir de apertar enviar lá no WhatsApp,
+// o pedido fica registrado como 'novo' mesmo assim — por isso o dono confirma
+// na aba Pedidos do gestor antes de aceitar/concluir. Concluir lança a venda
+// no caixa UMA única vez (idempotente pelo status/sale_id); cancelar não lança.
+// Preço e total vêm SEMPRE do banco, nunca do que o navegador do cliente manda.
+const ORDER_TABS = {
+  'Cervejas': 'cervejas',
+  'Bebidas': 'sem-alcool',
+  'Combos': 'com-alcool', 'Long Neck': 'com-alcool', 'Doses': 'com-alcool',
+  'Copão Gin': 'com-alcool', 'Copão Whisky': 'com-alcool',
+  'Tabacaria': 'tabacaria',
+  'Utilitários': 'utilitarios',
+};
+const tabForCategory = c => ORDER_TABS[c] || 'outros';
+const ORDER_PAYMENTS = ['pix', 'dinheiro', 'cartao', 'combinar'];
+const cleanText = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+// Freio simples contra spam no endpoint público: 20 pedidos/10min por IP.
+const orderHits = new Map();
+function orderRateOk(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '?').split(',')[0].trim();
+  const t = Date.now(), win = 10 * 60 * 1000;
+  const hits = (orderHits.get(ip) || []).filter(x => t - x < win);
+  if (hits.length >= 20) { orderHits.set(ip, hits); return false; }
+  hits.push(t); orderHits.set(ip, hits);
+  return true;
+}
+
+function createOnlineOrder(b) {
+  const name = cleanText(b.customer_name, 80);
+  if (name.length < 2) throw new Error('Preencha seu nome.');
+  const fulfillment = b.fulfillment === 'retirada' ? 'retirada' : 'entrega';
+  const street = cleanText(b.street, 120), number = cleanText(b.number, 20),
+    neighborhood = cleanText(b.neighborhood, 80);
+  if (fulfillment === 'entrega' && (!street || !number || !neighborhood))
+    throw new Error('Preencha rua, número e bairro da entrega (ou escolha retirada).');
+  const payment = ORDER_PAYMENTS.includes(b.payment) ? b.payment : 'combinar';
+  let changeFor = null;
+  if (payment === 'dinheiro' && b.change_for_cents) {
+    changeFor = Math.floor(+b.change_for_cents);
+    if (!(changeFor > 0) || changeFor > 1000000) throw new Error('Valor do troco inválido.');
+  }
+  const notes = cleanText(b.notes, 300);
+  if (!Array.isArray(b.items) || !b.items.length) throw new Error('Adicione pelo menos um produto ao pedido.');
+  if (b.items.length > 50) throw new Error('Pedido com itens demais.');
+  // Junta duplicados e valida quantidade; preço SEMPRE do banco.
+  const wanted = new Map();
+  for (const it of b.items) {
+    const id = Math.floor(+it.product_id), qty = Math.floor(+it.qty);
+    if (!(id > 0) || !(qty >= 1) || qty > 99) throw new Error('Item do pedido inválido.');
+    wanted.set(id, (wanted.get(id) || 0) + qty);
+  }
+  let totalQty = 0, total = 0; const lines = [];
+  for (const [id, qty] of wanted) {
+    if (qty > 99) throw new Error('Quantidade grande demais de um item. Chama a adega no WhatsApp.');
+    const p = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(id);
+    if (!p) throw new Error('Um produto do pedido não está mais disponível. Recarregue a página.');
+    totalQty += qty; total += p.price_cents * qty;
+    lines.push({ p, qty });
+  }
+  if (totalQty > 200) throw new Error('Pedido grande demais. Chama a adega no WhatsApp.');
+  if (changeFor !== null && changeFor < total)
+    throw new Error('O valor do troco precisa ser maior que o total do pedido.');
+  db.exec('BEGIN');
+  try {
+    const r = db.prepare(`INSERT INTO online_orders(created_at,customer_name,fulfillment,street,number,
+      neighborhood,payment,change_for_cents,notes,total_cents,status)
+      VALUES(?,?,?,?,?,?,?,?,?,?,'novo')`)
+      .run(now(), name, fulfillment,
+        fulfillment === 'entrega' ? street : '', fulfillment === 'entrega' ? number : '',
+        fulfillment === 'entrega' ? neighborhood : '', payment, changeFor, notes, total);
+    const ins = db.prepare(`INSERT INTO online_order_items(order_id,product_id,name,category,qty,price_cents,cost_cents)
+      VALUES(?,?,?,?,?,?,?)`);
+    for (const { p, qty } of lines)
+      ins.run(r.lastInsertRowid, p.id, p.name, p.category, qty, p.price_cents, p.cost_cents);
+    db.exec('COMMIT');
+    return { id: r.lastInsertRowid, total_cents: total,
+      items: lines.map(({ p, qty }) => ({ name: p.name, qty, price_cents: p.price_cents })) };
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+function onlineOrderOut(o) {
+  return { ...o,
+    address: o.fulfillment === 'entrega'
+      ? `${o.street}, ${o.number} - ${o.neighborhood}` : 'Retirada na adega',
+    items: db.prepare('SELECT product_id,name,category,qty,price_cents FROM online_order_items WHERE order_id=? ORDER BY name').all(o.id) };
+}
+
+// Conclui o pedido lançando a venda no caixa com os preços DO PEDIDO (não os
+// atuais do cardápio). Idempotente: pedido já concluído devolve a mesma venda.
+function concludeOnlineOrder(id, paymentChoice) {
+  db.exec('BEGIN');
+  try {
+    const o = db.prepare('SELECT * FROM online_orders WHERE id=?').get(id);
+    if (!o) throw new Error('Pedido não encontrado.');
+    if (o.status === 'concluido') { db.exec('COMMIT'); return { order: onlineOrderOut(o), sale_id: o.sale_id, already: true }; }
+    if (o.status === 'cancelado') throw new Error('Pedido cancelado não pode ser concluído.');
+    let payment = o.payment;
+    if (payment === 'combinar') {
+      if (!['pix', 'dinheiro', 'cartao'].includes(paymentChoice))
+        throw new Error('O cliente combinou o pagamento no WhatsApp: escolha como ele pagou (Pix, dinheiro ou cartão).');
+      payment = paymentChoice;
+    }
+    const items = db.prepare('SELECT * FROM online_order_items WHERE order_id=?').all(id);
+    if (!items.length) throw new Error('Pedido sem itens.');
+    // Estoque: só produto com controle baixa (e trava se não tiver).
+    for (const it of items) {
+      const p = db.prepare('SELECT * FROM products WHERE id=?').get(it.product_id);
+      if (p && p.track_stock !== 0 && p.stock < it.qty)
+        throw new Error(`Estoque insuficiente: ${p.name} tem ${p.stock}`);
+    }
+    const s = db.prepare('INSERT INTO sales(created_at,total_cents,payment,customer_id,comanda_id,notes) VALUES(?,?,?,?,NULL,?)')
+      .run(now(), o.total_cents, payment, null,
+        `Pedido online #${o.id} — ${o.customer_name}` +
+        (o.fulfillment === 'entrega' ? ` (entrega: ${o.street}, ${o.number} - ${o.neighborhood})` : ' (retirada)'));
+    for (const it of items) {
+      db.prepare('INSERT INTO sale_items(sale_id,product_id,name,qty,price_cents,cost_cents,category) VALUES(?,?,?,?,?,?,?)')
+        .run(s.lastInsertRowid, it.product_id, it.name, it.qty, it.price_cents, it.cost_cents, it.category);
+      const p = db.prepare('SELECT * FROM products WHERE id=?').get(it.product_id);
+      if (p && p.track_stock !== 0) {
+        const after = p.stock - it.qty;
+        db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, p.id);
+        db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
+          .run(p.id, 'saida', -it.qty, after, now(), 'Pedido online #' + o.id);
+      }
+    }
+    db.prepare("UPDATE online_orders SET status='concluido', sale_id=?, decided_at=? WHERE id=?")
+      .run(s.lastInsertRowid, now(), id);
+    const done = db.prepare('SELECT * FROM online_orders WHERE id=?').get(id);
+    db.exec('COMMIT');
+    return { order: onlineOrderOut(done), sale_id: s.lastInsertRowid, total_cents: o.total_cents };
+  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+}
+
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json', '.svg':'image/svg+xml' };
 const server = http.createServer(async (req, res) => {
   try {
@@ -434,9 +578,8 @@ const server = http.createServer(async (req, res) => {
         dbFile: path.basename(DB_PATH) });
     }
     // Catálogo público do pedido online (/pedido): SOMENTE produtos ativos
-    // (nome, categoria, preço, foto). Nada de fiado, venda, cliente, comanda,
-    // caixa, senha ou backup — e nenhum dado do cliente é gravado aqui; o
-    // pedido vai só pela mensagem de WhatsApp que o próprio cliente envia.
+    // (nome, categoria, aba, preço, foto). Nada de fiado, venda, cliente,
+    // comanda, caixa, senha ou backup.
     if (pth === '/api/pedido/catalogo') {
       const rows = db.prepare('SELECT id,name,category,price_cents,photo_mime,photo_b64 FROM products WHERE active=1 ORDER BY category, name').all();
       return send(res, 200, {
@@ -444,9 +587,24 @@ const server = http.createServer(async (req, res) => {
           address: getSet('address') || 'Rua Thomaz Cardoso, 445 - Boituva/SP',
           instagram: getSet('instagram') || '@panico_mil_grau' },
         whatsapp: '5515991904165',
-        products: rows.map(p => ({ id:p.id, name:p.name, category:p.category, price_cents:p.price_cents,
+        products: rows.map(p => ({ id:p.id, name:p.name, category:p.category, tab:tabForCategory(p.category),
+          price_cents:p.price_cents,
           photo: p.photo_b64 ? `data:${p.photo_mime || 'image/jpeg'};base64,${p.photo_b64}` : '' })),
       });
+    }
+    // Criar pedido online (público): grava no banco para aparecer na aba
+    // Pedidos do gestor. Valida tudo e usa preço do banco; não devolve
+    // nenhum dado do gestor, só o número e o total do próprio pedido.
+    if (pth === '/api/pedido/criar' && req.method === 'POST') {
+      if (!orderRateOk(req))
+        return send(res, 429, { error:'Muitos pedidos seguidos. Aguarde um pouco ou chama a adega no WhatsApp.' });
+      const b = await body(req);
+      try {
+        const order = createOnlineOrder(b);
+        scheduleWriteBackup();
+        return send(res, 200, { ok:true, order_id:order.id, total_cents:order.total_cents,
+          items:order.items, whatsapp:'5515991904165' });
+      } catch (e) { return send(res, 400, { error:e.message }); }
     }
     if (pth.startsWith('/api/')) {
       const b = req.method === 'POST' ? await body(req) : {};
@@ -654,6 +812,43 @@ const server = http.createServer(async (req, res) => {
       if (pth === '/api/comandas/cancel' && req.method === 'POST') {
         db.prepare("UPDATE comandas SET status='cancelada', closed_at=? WHERE id=? AND status='aberta'").run(now(), b.id);
         scheduleWriteBackup(); return send(res, 200, { ok:true });
+      }
+      // Pedidos online no gestor (só logado): listar, aceitar, concluir
+      // (lança no caixa uma vez só) e cancelar (não lança nada).
+      if (pth === '/api/online-orders/count') {
+        const c = db.prepare("SELECT COUNT(*) c FROM online_orders WHERE status='novo'").get().c;
+        return send(res, 200, { newOrders: c });
+      }
+      if (pth === '/api/online-orders') {
+        const rows = db.prepare(`SELECT * FROM online_orders
+          ORDER BY (status='novo') DESC, (status='aceito') DESC, id DESC LIMIT 100`).all();
+        const counts = {};
+        for (const r of db.prepare('SELECT status, COUNT(*) c FROM online_orders GROUP BY status').all())
+          counts[r.status] = r.c;
+        return send(res, 200, { orders: rows.map(onlineOrderOut), counts });
+      }
+      if (pth === '/api/online-orders/status' && req.method === 'POST') {
+        const id = Math.floor(+b.id);
+        const o = db.prepare('SELECT * FROM online_orders WHERE id=?').get(id);
+        if (!o) return send(res, 404, { error:'Pedido não encontrado.' });
+        try {
+          if (b.action === 'aceitar') {
+            if (o.status === 'concluido' || o.status === 'cancelado')
+              return send(res, 400, { error:'Esse pedido já foi encerrado.' });
+            db.prepare("UPDATE online_orders SET status='aceito' WHERE id=?").run(id);
+          } else if (b.action === 'cancelar') {
+            if (o.status === 'concluido')
+              return send(res, 400, { error:'Pedido já concluído e lançado no caixa. Para desfazer, cancele a venda em Mais → Vendas recentes.' });
+            db.prepare("UPDATE online_orders SET status='cancelado', decided_at=? WHERE id=?").run(now(), id);
+          } else if (b.action === 'concluir') {
+            const r = concludeOnlineOrder(id, b.payment);
+            scheduleWriteBackup();
+            return send(res, 200, { ok:true, order:r.order, sale_id:r.sale_id, already:!!r.already });
+          } else return send(res, 400, { error:'Ação inválida.' });
+          scheduleWriteBackup();
+          const updated = db.prepare('SELECT * FROM online_orders WHERE id=?').get(id);
+          return send(res, 200, { ok:true, order: onlineOrderOut(updated) });
+        } catch (e) { return send(res, 400, { error:e.message }); }
       }
       if (pth === '/api/report') {
         const days = Math.min(90, Math.max(1, +url.searchParams.get('days') || 7));

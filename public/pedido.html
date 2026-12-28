@@ -8,7 +8,7 @@
 <title>Pedido online — Adega Pânico Mil Grau</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=pedido20261228">
+<link rel="stylesheet" href="/styles.css?v=pedidos20261228">
 </head>
 <body class="pedido-body">
 <header>
@@ -26,46 +26,106 @@
     <div>
       <h2 style="margin:0">Pedido online</h2>
       <p>Adega Pânico Mil Grau<br>Rua Thomaz Cardoso, 445 - Boituva/SP • @panico_mil_grau</p>
-      <p>Monte seu pedido aqui e envie pelo WhatsApp. Vai abrir seu WhatsApp com o pedido pronto — é só apertar enviar.</p>
+      <p>Escolha os produtos, toque na bolinha do carrinho e envie pelo WhatsApp. O pedido também cai direto no gestor da adega.</p>
     </div>
   </div>
   <input id="busca" class="search" type="search" placeholder="Buscar produto…">
-  <div id="chips" class="chips"></div>
+  <div id="abas" class="abas" role="tablist"></div>
+  <div id="subchips" class="chips"></div>
   <div id="catalogo"><p class="empty">Carregando produtos…</p></div>
-
-  <section id="carrinho" class="card pedido-cart">
-    <h2 style="margin-top:0">Seu pedido</h2>
-    <div id="cartItems"><p class="empty">Nenhum item ainda. Toque em “Adicionar” nos produtos acima.</p></div>
-    <div class="pedido-total"><span>Total</span><b id="cartTotal">R$ 0,00</b></div>
-
-    <label>Seu nome<input id="cliNome" type="text" autocomplete="name" placeholder="Nome"></label>
-    <label>Entrega ou retirada?
-      <select id="cliTipo">
-        <option value="entrega">Entrega</option>
-        <option value="retirada">Retirada na adega</option>
-      </select>
-    </label>
-    <label id="enderecoWrap">Endereço de entrega<input id="cliEndereco" type="text" autocomplete="street-address" placeholder="Rua, número, bairro"></label>
-    <label>Forma de pagamento
-      <select id="cliPagamento">
-        <option value="Pix">Pix</option>
-        <option value="Dinheiro">Dinheiro</option>
-        <option value="Cartão">Cartão</option>
-        <option value="Combinar no WhatsApp">Combinar no WhatsApp</option>
-      </select>
-    </label>
-    <label>Observação (opcional)<textarea id="cliObs" rows="2" placeholder="Ex.: gelo separado, troco para R$ 100…"></textarea></label>
-    <p id="pedidoErr" class="err"></p>
-    <button id="enviarWhats" class="btn whatsapp big-btn" type="button">Enviar pedido no WhatsApp</button>
-    <p class="hint" style="text-align:center">Ao tocar, abre o seu WhatsApp com o pedido pronto para a adega. É só apertar enviar por lá.</p>
-  </section>
   <p class="addr" style="text-align:center">Adega Pânico Mil Grau • Rua Thomaz Cardoso, 445 - Boituva/SP • @panico_mil_grau<br>Venda de bebida alcoólica proibida para menores de 18 anos.</p>
 </main>
-<div id="cartBar" class="pedido-cartbar hidden">
-  <span id="cartBarText"></span>
-  <button id="cartBarBtn" type="button">Ver pedido</button>
+
+<!-- Bolinha flutuante do carrinho -->
+<button id="cartBall" class="cart-ball hidden" type="button" aria-label="Abrir o carrinho">
+  <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="9" cy="20" r="1.6" fill="currentColor" stroke="none"></circle>
+    <circle cx="17" cy="20" r="1.6" fill="currentColor" stroke="none"></circle>
+    <path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.6L21 7H6"></path>
+  </svg>
+  <span id="cartBallCount" class="cart-ball-count">0</span>
+  <span id="cartBallTotal" class="cart-ball-total"></span>
+</button>
+
+<!-- Carrinho + finalização -->
+<div id="sheetWrap" class="modal hidden">
+  <div class="sheet pedido-sheet" id="sheet">
+    <div class="sheet-head">
+      <h2 id="sheetTitle" style="margin:0">Seu carrinho</h2>
+      <button id="sheetClose" class="sheet-close" type="button" aria-label="Fechar">✕</button>
+    </div>
+
+    <section id="stepCart">
+      <div id="cartItems"></div>
+      <div class="pedido-total"><span>Total</span><b id="cartTotal">R$ 0,00</b></div>
+      <button id="goCheckout" class="btn primary big-btn" type="button">Continuar para finalizar</button>
+      <button id="keepShopping" class="btn" type="button">Continuar comprando</button>
+    </section>
+
+    <section id="stepForm" class="hidden">
+      <label>Seu nome
+        <input id="cliNome" type="text" autocomplete="name" placeholder="Como a adega vai te chamar?">
+      </label>
+
+      <p class="field-label">Entrega ou retirada?</p>
+      <div class="seg" id="tipoSeg">
+        <button type="button" class="seg-btn on" data-tipo="entrega">Entrega</button>
+        <button type="button" class="seg-btn" data-tipo="retirada">Retirada na adega</button>
+      </div>
+
+      <div id="enderecoBox">
+        <label>Nome da rua
+          <input id="cliRua" type="text" autocomplete="street-address" placeholder="Ex.: Rua das Flores">
+        </label>
+        <div class="row">
+          <label style="flex:1">Número
+            <input id="cliNumero" type="text" inputmode="numeric" placeholder="123">
+          </label>
+          <label style="flex:2">Bairro
+            <input id="cliBairro" type="text" placeholder="Ex.: Centro">
+          </label>
+        </div>
+      </div>
+
+      <p class="field-label">Forma de pagamento</p>
+      <div class="pay-grid" id="payGrid">
+        <button type="button" class="pay-btn on" data-pay="pix">Pix</button>
+        <button type="button" class="pay-btn" data-pay="dinheiro">Dinheiro</button>
+        <button type="button" class="pay-btn" data-pay="cartao">Cartão</button>
+        <button type="button" class="pay-btn" data-pay="combinar">Combinar no WhatsApp</button>
+      </div>
+
+      <div id="trocoBox" class="hidden">
+        <label class="check">
+          <input id="precisaTroco" type="checkbox">
+          <span>Precisa de troco?</span>
+        </label>
+        <label id="trocoValorWrap" class="hidden">Troco para quanto? (R$)
+          <input id="cliTroco" type="text" inputmode="decimal" placeholder="Ex.: 100,00">
+        </label>
+      </div>
+
+      <label>Observação (opcional)
+        <textarea id="cliObs" rows="2" placeholder="Ex.: gelo separado, capricha no copão…"></textarea>
+      </label>
+
+      <div class="pedido-total"><span>Total do pedido</span><b id="formTotal">R$ 0,00</b></div>
+      <p id="pedidoErr" class="err"></p>
+      <button id="enviarWhats" class="btn whatsapp big-btn" type="button">Enviar pedido no WhatsApp</button>
+      <p class="hint" style="text-align:center;margin-top:8px">Ao tocar, o pedido fica registrado na adega e abre o seu WhatsApp com tudo pronto — é só apertar enviar por lá.</p>
+      <button id="backCart" class="btn" type="button">Voltar ao carrinho</button>
+    </section>
+
+    <section id="stepDone" class="hidden" style="text-align:center">
+      <div class="done-check">✓</div>
+      <h3 id="doneTitle" style="margin:8px 0 4px">Pedido registrado!</h3>
+      <p class="hint" id="doneText"></p>
+      <button id="doneClose" class="btn primary big-btn" type="button">Voltar ao cardápio</button>
+    </section>
+  </div>
 </div>
+
 <script src="/ghost-data.js"></script>
-<script src="/pedido.js?v=pedido20261228"></script>
+<script src="/pedido.js?v=pedidos20261228"></script>
 </body>
 </html>

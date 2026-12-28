@@ -48,7 +48,7 @@ $('#loginPw').addEventListener('keydown',e=>{ if(e.key==='Enter') $('#loginBtn')
 
 async function startApp(){
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
-  await loadBase(); go('painel');
+  await loadBase(); refreshPedidosBadge(); go('painel');
 }
 async function loadBase(){
   const [p,c]=await Promise.all([api('/api/products'),api('/api/customers')]);
@@ -57,13 +57,22 @@ async function loadBase(){
 function go(v){
   view=v;
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
-  ({painel:renderPainel,vender:renderVender,estoque:renderEstoque,comandas:renderComandas,fiado:renderFiado,mais:renderMais}[v])();
+  ({painel:renderPainel,vender:renderVender,pedidos:renderPedidos,estoque:renderEstoque,comandas:renderComandas,fiado:renderFiado,mais:renderMais}[v])();
   window.scrollTo(0,0);
 }
+function setPedidosBadge(n){
+  const b=document.getElementById('pedidosBadge'); if(!b) return;
+  b.textContent=n||''; b.classList.toggle('hidden',!n);
+}
+async function refreshPedidosBadge(){
+  try{ const d=await api('/api/online-orders/count'); setPedidosBadge(d.newOrders); }catch{}
+}
+setInterval(()=>{ if(!$('#app').classList.contains('hidden')) refreshPedidosBadge(); },30000);
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.v));
 
 async function renderPainel(){
   const d=await api('/api/dashboard');
+  setPedidosBadge(d.newOrders);
   $('#view').innerHTML=`
   <div class="hero"><img class="ghost" src="${ghostSrc}" alt="The Ghost">
     <div><h2 style="margin:0">Chama geral e vem pra Pânico</h2>
@@ -76,6 +85,10 @@ async function renderPainel(){
     <div class="card"><div class="label">Lucro estimado</div><div class="value green">${money(d.profit)}</div><div class="label">Margem ${d.margin}%</div></div>
     <div class="card"><div class="label">Ticket médio</div><div class="value">${money(d.ticket)}</div></div>
     <div class="card"><div class="label">Comandas abertas</div><div class="value yellow">${d.openComandas}</div></div>
+    <button class="card" style="text-align:left;cursor:pointer;font:inherit" onclick="go('pedidos')">
+      <div class="label">Pedidos online novos</div>
+      <div class="value ${d.newOrders?'pink':''}">${d.newOrders||0}</div>
+      <div class="label">${d.newOrders?'Toque para ver e aceitar':'Nenhum esperando'}</div></button>
     <div class="card"><div class="label">Fiado a receber</div><div class="value pink">${money(d.fiadoPending)}</div><div class="label">${d.debtors} cliente(s) devendo</div></div>
   </div>
   <button class="btn primary" onclick="go('vender')">Vender agora</button>
@@ -146,6 +159,85 @@ window.confirmSale=async()=>{
     cart=[]; closeModal(); await loadBase();
     toast('Venda de '+money(r.total)+' registrada!'); go('painel');
   }catch(e){ toast(e.message); }
+};
+
+// ===== Pedidos online (interligados com a página /pedido) =====
+let orderFilter='abertos';
+const orderStatusName={novo:'Novo',aceito:'Aceito',concluido:'Concluído',cancelado:'Cancelado'};
+const orderPayName={pix:'Pix',dinheiro:'Dinheiro',cartao:'Cartão',combinar:'Combinar no WhatsApp'};
+async function renderPedidos(){
+  const d=await api('/api/online-orders');
+  setPedidosBadge(d.counts.novo||0);
+  window._orders=d.orders;
+  const filters=[['abertos','Abertos'],['novo','Novos'],['aceito','Aceitos'],
+    ['concluido','Concluídos'],['cancelado','Cancelados'],['todos','Todos']];
+  const list=d.orders.filter(o=>orderFilter==='todos' ? true
+    : orderFilter==='abertos' ? (o.status==='novo'||o.status==='aceito')
+    : o.status===orderFilter);
+  $('#view').innerHTML=`<h2>Pedidos online</h2>
+  <p class="hint" style="margin:0 0 12px">Pedido feito na página de pedidos cai aqui e no WhatsApp da adega.
+  Confira no WhatsApp, aceite, e ao entregar toque em <b>Concluir</b> para lançar no caixa.</p>
+  <div class="chips">${filters.map(([id,label])=>
+    `<button class="chip ${orderFilter===id?'on':''}" onclick="setOrderFilter('${id}')">${label}</button>`).join('')}</div>
+  ${list.map(o=>orderCard(o)).join('')
+    ||'<p class="empty">Nenhum pedido aqui. Compartilhe o link de pedidos (em Mais) pros clientes.</p>'}`;
+}
+window.setOrderFilter=f=>{orderFilter=f; renderPedidos();};
+function orderCard(o){
+  const when=new Date(o.created_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const troco=o.payment==='dinheiro'&&o.change_for_cents
+    ? ` • troco para ${money(o.change_for_cents)} (troco de ${money(o.change_for_cents-o.total_cents)})`:'';
+  return `<div class="order-card ${o.status}">
+    <div class="order-head"><b>Pedido #${o.id}</b>
+      <span class="badge st-${o.status}">${orderStatusName[o.status]||o.status}</span>
+      <span class="when">${when}</span></div>
+    <div class="order-meta" style="margin-top:8px">
+      <b style="color:var(--text)">${esc(o.customer_name)}</b><br>
+      ${o.fulfillment==='entrega'?'Entrega: '+esc(o.address):'Retirada na adega'}<br>
+      Pagamento: ${orderPayName[o.payment]||esc(o.payment)}${troco}
+      ${o.notes?'<br>Obs.: '+esc(o.notes):''}
+    </div>
+    <div class="order-items">${o.items.map(i=>
+      `<div><span>${i.qty}x ${esc(i.name)}</span><b>${money(i.qty*i.price_cents)}</b></div>`).join('')}
+      <div style="border-top:1px solid var(--border);margin-top:6px;padding-top:8px">
+        <span><b>Total</b></span><b style="color:var(--price)">${money(o.total_cents)}</b></div>
+    </div>
+    ${o.status==='novo'||o.status==='aceito'?`<div class="order-actions">
+      ${o.status==='novo'?`<button class="btn yellow" onclick="orderAction(${o.id},'aceitar')">Aceitar pedido</button>`:''}
+      <button class="btn primary ${o.status==='aceito'?'full':''}" onclick="concludeOrder(${o.id})">Concluir e lançar no caixa</button>
+      <button class="btn danger full" onclick="orderAction(${o.id},'cancelar')">Cancelar pedido</button>
+    </div>`:''}
+  </div>`;
+}
+window.orderAction=async(id,action)=>{
+  if(action==='cancelar' && !confirm('Cancelar o pedido #'+id+'? Ele não entra no caixa.')) return;
+  try{ await post('/api/online-orders/status',{id,action});
+    toast(action==='aceitar'?'Pedido #'+id+' aceito!':'Pedido #'+id+' cancelado.');
+    renderPedidos(); }catch(e){ toast(e.message); }
+};
+window.concludeOrder=id=>{
+  const o=(window._orders||[]).find(x=>x.id===id);
+  if(o && o.payment==='combinar'){
+    modal(`<h2>Pedido #${id} • ${money(o.total_cents)}</h2>
+    <p class="hint" style="margin:0">O cliente combinou o pagamento no WhatsApp. Como ele pagou?</p>
+    <label>Forma de pagamento<select id="ord_pay">
+      <option value="pix">Pix</option><option value="dinheiro">Dinheiro</option>
+      <option value="cartao">Cartão</option></select></label>
+    <button class="btn primary" onclick="confirmConcludeOrder(${id})">Concluir e lançar no caixa</button>
+    <button class="btn" onclick="closeModal()">Voltar</button>`);
+    return;
+  }
+  if(!confirm('Concluir o pedido #'+id+' e lançar '+money(o?o.total_cents:0)+' no caixa?')) return;
+  confirmConcludeOrder(id);
+};
+window.confirmConcludeOrder=async id=>{
+  const payEl=document.getElementById('ord_pay');
+  try{ const r=await post('/api/online-orders/status',
+      {id,action:'concluir',payment:payEl?payEl.value:undefined});
+    closeModal(); await loadBase();
+    toast(r.already?'Pedido #'+id+' já estava concluído (não duplicou).'
+      :'Pedido #'+id+' concluído e lançado no caixa!');
+    renderPedidos(); }catch(e){ toast(e.message); }
 };
 
 function renderEstoque(){
@@ -350,7 +442,7 @@ function renderMais(){
   </div>
   <div class="card" style="margin-top:14px">
     <div class="label">Pedido online pelo WhatsApp</div>
-    <p class="hint" style="margin-top:6px">Manda esse link pros clientes: eles montam o pedido e cai direto no WhatsApp da adega (15) 99190-4165.</p>
+    <p class="hint" style="margin-top:6px">Manda esse link pros clientes: eles montam o pedido, cai no WhatsApp da adega (15) 99190-4165 e também na aba <b>Pedidos</b> aqui do gestor. Ao concluir o pedido, ele lança no caixa.</p>
     <div class="link-box" id="pedidoLink">https://gestor-panico-mil-grau-production.up.railway.app/pedido</div>
     <button class="btn primary" onclick="copyPedidoLink()">Copiar link do pedido</button>
     <button class="btn" onclick="window.open('https://gestor-panico-mil-grau-production.up.railway.app/pedido','_blank')">Abrir página de pedidos</button>
