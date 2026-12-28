@@ -164,7 +164,7 @@ window.editProduct=id=>{
   const p=products.find(x=>x.id===id)||{name:'',category:'Combos',price_cents:0,cost_cents:0,stock:0,min_stock:5,unit:'un',barcode:'',photo:'',track_stock:0};
   photoData='';
   modal(`<h2>${id?'Editar produto':'Novo produto'}</h2>
-  ${p.photo?`<img src="${p.photo}" style="width:120px;height:120px;object-fit:contain;background:#fff;border-radius:14px">`:''}
+  ${p.photo?`<img src="${p.photo}" style="width:120px;height:120px;object-fit:contain;background:#e9e4da;border-radius:14px">`:''}
   <label>Foto do produto<input type="file" accept="image/*" onchange="pickPhoto(this)"></label>
   <label>Nome<input id="f_name" value="${esc(p.name)}"></label>
   <div class="row"><label>Categoria<input id="f_cat" value="${esc(p.category)}"></label>

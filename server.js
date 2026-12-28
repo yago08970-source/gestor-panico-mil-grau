@@ -133,6 +133,33 @@ function migrateMenuV2() {
 }
 migrateMenuV2();
 
+// Imagens dos 123 itens do cardápio (2026-12-28): foto real da marca quando
+// existe, ilustração por categoria no restante (product-images.json).
+// Roda uma vez (chave em settings) e só preenche produto SEM foto: nunca
+// sobrescreve foto colocada manualmente, não duplica, não mexe em preço,
+// venda, fiado, comanda nem senha.
+function migrateMenuImages() {
+  const KEY = 'menu_imagens_2026_12_28_v1';
+  if (getSet(KEY)) return;
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'product-images.json'), 'utf8'));
+  db.exec('BEGIN');
+  try {
+    const upd = db.prepare(`UPDATE products SET photo_mime=?, photo_b64=?
+      WHERE name=? AND category=? AND (photo_b64 IS NULL OR photo_b64='')`);
+    let filled = 0;
+    for (const [key, imgKey] of Object.entries(data.items)) {
+      const i = key.lastIndexOf('|');
+      const img = data.images[imgKey];
+      if (!img) continue;
+      filled += upd.run(img.mime, img.b64, key.slice(0, i), key.slice(i + 1)).changes;
+    }
+    setSet(KEY, now());
+    db.exec('COMMIT');
+    console.log(`Imagens do cardápio: ${filled} produtos ganharam imagem`);
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+migrateMenuImages();
+
 // ===== Backup automático contra perda de dados (fiado, vendas, comandas) =====
 // Cópia consistente do banco inteiro (VACUUM INTO) numa pasta "backups" ao lado
 // do banco — em produção, dentro do volume (/data/backups). Roda no boot, a
