@@ -342,12 +342,46 @@ function renderMais(){
   <button class="btn" onclick="showReport(7)">Relatórios</button>
   <button class="btn" onclick="showCash()">Fechamento de caixa</button>
   <button class="btn" onclick="showSales()">Vendas recentes</button>
+  <div class="card" style="margin-top:14px">
+    <div class="label">Proteção dos dados (fiado, vendas e comandas)</div>
+    <div id="backupStatus" class="label" style="margin-top:6px;font-size:14px">Backup automático: conferindo…</div>
+    <button class="btn primary" onclick="downloadFullBackup()">Baixar backup completo</button>
+    <p class="hint" style="margin-top:8px">Guarda tudo num arquivo só. Baixe de vez em quando e guarde no celular ou mande pra você no WhatsApp — assim, mesmo se o servidor der problema, o fiado não se perde.</p>
+  </div>
   <button class="btn" onclick="exportMenu()">Exportar backup (CSV)</button>
   <button class="btn" onclick="showSettings()">Configurações da loja</button>
   <button class="btn" onclick="changePassword()">Trocar a senha</button>
   <button class="btn danger" onclick="logout()">Sair</button>
   <p class="addr" style="text-align:center">Adega Pânico Mil Grau<br>Rua Thomaz Cardoso, 445 - Boituva/SP • @panico_mil_grau</p>`;
+  loadBackupStatus();
 }
+async function loadBackupStatus(){
+  const el=document.getElementById('backupStatus'); if(!el) return;
+  try{
+    const s=await api('/api/backup/status');
+    if(!document.getElementById('backupStatus')) return;
+    el.textContent=s.lastBackupAt
+      ? `Backup automático no servidor: último em ${new Date(s.lastBackupAt).toLocaleString('pt-BR')} • ${s.count} cópia(s) guardada(s)`
+      : 'Backup automático ainda não rodou — baixe o backup completo aqui embaixo.';
+    if(s.lastError) el.textContent+=' (última tentativa falhou no servidor; o download abaixo continua funcionando)';
+  }catch(e){ el.textContent='Não consegui conferir o backup automático agora.'; }
+}
+window.downloadFullBackup=async()=>{
+  try{
+    toast('Preparando o backup completo…');
+    const r=await fetch('/api/backup/download');
+    if(r.status===401){ showLogin(); throw new Error('Faça login de novo para baixar o backup.'); }
+    if(!r.ok) throw new Error('Não consegui gerar o backup. Tente de novo.');
+    const blob=await r.blob();
+    const name=(/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'')||[])[1]
+      ||'gestor-panico-backup-completo.db';
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob); a.download=name; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    toast('Backup completo baixado! Guarda esse arquivo.');
+    loadBackupStatus();
+  }catch(e){ toast(e.message); }
+};
 window.logout=async()=>{ await post('/api/auth/logout'); showLogin(); };
 window.changePassword=()=>{
   modal(`<h2>Trocar a senha</h2>

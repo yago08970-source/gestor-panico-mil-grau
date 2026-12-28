@@ -133,6 +133,99 @@ function migrateMenuV2() {
 }
 migrateMenuV2();
 
+// ===== Backup automático contra perda de dados (fiado, vendas, comandas) =====
+// Cópia consistente do banco inteiro (VACUUM INTO) numa pasta "backups" ao lado
+// do banco — em produção, dentro do volume (/data/backups). Roda no boot, a
+// cada 6h e depois de escrita importante (no máximo 1 a cada 10 min por esse
+// gatilho). Falha de backup NUNCA derruba venda nem servidor: loga e segue.
+// Intervalos por variável de ambiente só para teste; sem elas valem os padrões.
+const BACKUP_DIR = process.env.BACKUP_DIR || path.join(path.dirname(DB_PATH), 'backups');
+const BACKUP_MAX = 30;
+const BACKUP_PERIODIC_MS = Math.max(1000, +process.env.BACKUP_PERIODIC_MS || 6 * 60 * 60 * 1000);
+const BACKUP_WRITE_MIN_MS = Math.max(0, process.env.BACKUP_WRITE_MIN_MS === undefined
+  ? 10 * 60 * 1000 : +process.env.BACKUP_WRITE_MIN_MS || 0);
+const BACKUP_RE = /^gestor-backup-\d{4}-\d{2}-\d{2}T[\d-]+Z-\d+\.db$/;
+let backupCounter = 0;
+let lastBackupAt = null;      // último backup automático que deu certo (ISO)
+let lastWriteBackupAt = 0;    // freio do gatilho de escrita (só entre escritas)
+let lastBackupError = '';
+
+function backupStamp(d = new Date()) {
+  return d.toISOString().replace(/[:.]/g, '-');
+}
+function listBackups() {
+  try {
+    return fs.readdirSync(BACKUP_DIR)
+      .filter(f => BACKUP_RE.test(f))
+      .map(f => { const st = fs.statSync(path.join(BACKUP_DIR, f));
+        return { file: f, mtime: st.mtime, size: st.size }; })
+      .sort((a, b) => b.mtime - a.mtime);
+  } catch { return []; }
+}
+function rotateBackups() {
+  for (const old of listBackups().slice(BACKUP_MAX)) {
+    try { fs.unlinkSync(path.join(BACKUP_DIR, old.file)); }
+    catch (e) { console.error('Backup: não consegui apagar cópia antiga', old.file, e.message); }
+  }
+}
+// Gera cópia consistente em arquivo temporário e renomeia: nunca fica backup
+// pela metade com nome final. Retorna o caminho final ou lança erro.
+function makeBackupFile(dir, prefix) {
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = backupStamp();
+  const finalName = `${prefix}-${stamp}-${++backupCounter}.db`;
+  const tmp = path.join(dir, `.tmp-${finalName}`);
+  const final = path.join(dir, finalName);
+  try {
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    fs.renameSync(tmp, final);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw e;
+  }
+  return final;
+}
+function runBackup(reason) {
+  try {
+    // Limpa temporários órfãos de um backup interrompido (só os nossos).
+    try { for (const f of fs.readdirSync(BACKUP_DIR))
+      if (f.startsWith('.tmp-gestor-backup-')) fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch {}
+    const file = makeBackupFile(BACKUP_DIR, 'gestor-backup');
+    lastBackupAt = new Date().toISOString();
+    lastBackupError = '';
+    rotateBackups();
+    console.log(`Backup automático (${reason}): ${path.basename(file)}`);
+    return file;
+  } catch (e) {
+    lastBackupError = e.message;
+    console.error(`Backup automático (${reason}) FALHOU: ${e.message} — servidor segue normal.`);
+    return null;
+  }
+}
+// Depois de escrita importante: agenda sem travar a resposta, com freio.
+function scheduleWriteBackup() {
+  const t = Date.now();
+  if (t - lastWriteBackupAt < BACKUP_WRITE_MIN_MS) return;
+  lastWriteBackupAt = t;
+  setImmediate(() => runBackup('escrita'));
+}
+function backupStatus() {
+  const list = listBackups();
+  return {
+    count: list.length,
+    max: BACKUP_MAX,
+    lastBackupAt: lastBackupAt || (list[0] ? list[0].mtime.toISOString() : null),
+    lastBackupFile: list[0] ? list[0].file : null,
+    lastBackupSize: list[0] ? list[0].size : 0,
+    lastError: lastBackupError || null,
+    periodicHours: BACKUP_PERIODIC_MS / 3600000,
+    writeThrottleMinutes: BACKUP_WRITE_MIN_MS / 60000,
+  };
+}
+// (a) no boot, depois das migrações; (b) periódico enquanto estiver no ar.
+runBackup('inicialização');
+setInterval(() => runBackup('periódico'), BACKUP_PERIODIC_MS).unref();
+
 function hashPw(pw, salt) { return crypto.scryptSync(pw, salt, 64).toString('hex'); }
 function checkPw(pw) {
   const salt = getSet('pw_salt'), hash = getSet('pw_hash');
@@ -244,6 +337,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok:true, app:'gestor-panico-mil-grau', products:st.c, stockUnits:st.u,
         menuItems:st.noctl, noStockControl:st.noctl,
         passwordSet: !!getSet('pw_hash'), dbInVolume: !!VOLUME && DB_PATH.startsWith(VOLUME),
+        lastBackupAt: backupStatus().lastBackupAt,
         dbFile: path.basename(DB_PATH) });
     }
     if (pth.startsWith('/api/')) {
@@ -254,7 +348,7 @@ const server = http.createServer(async (req, res) => {
         if (!b.password || b.password.length < 4) return send(res, 400, { error:'Crie uma senha com pelo menos 4 caracteres.' });
         const salt = crypto.randomBytes(16).toString('hex');
         setSet('pw_salt', salt); setSet('pw_hash', hashPw(b.password, salt));
-        newSession(res); return send(res, 200, { ok:true });
+        scheduleWriteBackup(); newSession(res); return send(res, 200, { ok:true });
       }
       if (pth === '/api/auth/login' && req.method === 'POST') {
         if (!checkPw(b.password || '')) return send(res, 401, { error:'Senha errada. Tente de novo.' });
@@ -272,13 +366,34 @@ const server = http.createServer(async (req, res) => {
         if (!b.password || b.password.length < 4) return send(res, 400, { error:'Nova senha com pelo menos 4 caracteres.' });
         const salt = crypto.randomBytes(16).toString('hex');
         setSet('pw_salt', salt); setSet('pw_hash', hashPw(b.password, salt));
-        return send(res, 200, { ok:true });
+        scheduleWriteBackup(); return send(res, 200, { ok:true });
+      }
+      if (pth === '/api/backup/status') return send(res, 200, backupStatus());
+      if (pth === '/api/backup/download') {
+        // Backup completo e restaurável (.db consistente, gerado na hora).
+        // Tenta guardar também na pasta de backups; se ela falhar, baixa de
+        // arquivo temporário mesmo assim — o download não depende da pasta.
+        let file = runBackup('download');
+        let cleanup = null;
+        if (!file) {
+          const os = require('node:os');
+          file = makeBackupFile(os.tmpdir(), 'gestor-backup-completo');
+          cleanup = file;
+        }
+        const name = `gestor-panico-backup-completo-${backupStamp()}.db`;
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream',
+          'Content-Disposition': `attachment; filename="${name}"`,
+          'Content-Length': fs.statSync(file).size, 'Cache-Control': 'no-store' });
+        const stream = fs.createReadStream(file);
+        stream.on('error', e => { console.error('Download de backup falhou:', e.message); res.destroy(); });
+        if (cleanup) res.on('close', () => { try { fs.unlinkSync(cleanup); } catch {} });
+        return stream.pipe(res);
       }
       if (pth === '/api/dashboard') return send(res, 200, dashboard());
       if (pth === '/api/settings') {
         if (req.method === 'POST') {
           for (const k of ['storeName','address','phone','ownerName','instagram']) if (k in b) setSet(k, b[k]);
-          return send(res, 200, { ok:true });
+          scheduleWriteBackup(); return send(res, 200, { ok:true });
         }
         return send(res, 200, { storeName:getSet('storeName'), address:getSet('address'), phone:getSet('phone'),
           ownerName:getSet('ownerName'), instagram:getSet('instagram') });
@@ -299,7 +414,7 @@ const server = http.createServer(async (req, res) => {
             if (track && (b.stock|0) !== cur.stock)
               db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
                 .run(b.id,'contagem',(b.stock|0)-cur.stock,b.stock|0,now(),'Edição do produto');
-            return send(res, 200, { ok:true, id:b.id });
+            scheduleWriteBackup(); return send(res, 200, { ok:true, id:b.id });
           }
           const track = b.track_stock === undefined ? 1 : (b.track_stock ? 1 : 0);
           const r = db.prepare(`INSERT INTO products(name,category,price_cents,cost_cents,stock,min_stock,unit,barcode,photo_mime,photo_b64,active,created_at,track_stock)
@@ -308,14 +423,14 @@ const server = http.createServer(async (req, res) => {
           if (track)
             db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
               .run(r.lastInsertRowid,'entrada',b.stock|0,b.stock|0,now(),'Cadastro do produto');
-          return send(res, 200, { ok:true, id:r.lastInsertRowid });
+          scheduleWriteBackup(); return send(res, 200, { ok:true, id:r.lastInsertRowid });
         }
         const rows = db.prepare('SELECT * FROM products WHERE active=1 ORDER BY category, name').all();
         return send(res, 200, { products: rows.map(prodOut), categories:[...new Set(rows.map(r=>r.category))] });
       }
       if (pth === '/api/products/delete' && req.method === 'POST') {
         db.prepare('UPDATE products SET active=0 WHERE id=?').run(b.id);
-        return send(res, 200, { ok:true });
+        scheduleWriteBackup(); return send(res, 200, { ok:true });
       }
       if (pth === '/api/stock/adjust' && req.method === 'POST') {
         const p = db.prepare('SELECT * FROM products WHERE id=?').get(b.id);
@@ -328,7 +443,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('UPDATE products SET stock=? WHERE id=?').run(after, b.id);
         db.prepare('INSERT INTO stock_movements(product_id,type,qty,stock_after,created_at,notes) VALUES(?,?,?,?,?,?)')
           .run(b.id, b.type, after - p.stock, after, now(), b.notes || '');
-        return send(res, 200, { ok:true, stock:after });
+        scheduleWriteBackup(); return send(res, 200, { ok:true, stock:after });
       }
       if (pth === '/api/movements') {
         const rows = db.prepare(`SELECT m.*, p.name FROM stock_movements m LEFT JOIN products p ON p.id=m.product_id
@@ -337,7 +452,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (pth === '/api/sales') {
         if (req.method === 'POST') {
-          try { return send(res, 200, { ok:true, ...makeSale(b.items||[], b.payment||'dinheiro', b.customer_id, null, b.notes) }); }
+          try { const sale = makeSale(b.items||[], b.payment||'dinheiro', b.customer_id, null, b.notes); scheduleWriteBackup(); return send(res, 200, { ok:true, ...sale }); }
           catch (e) { return send(res, 400, { error:e.message }); }
         }
         const sales = db.prepare(`SELECT s.*, c.name customer_name FROM sales s LEFT JOIN customers c ON c.id=s.customer_id
@@ -356,16 +471,16 @@ const server = http.createServer(async (req, res) => {
         }
         db.prepare('DELETE FROM sale_items WHERE sale_id=?').run(b.id);
         db.prepare('DELETE FROM sales WHERE id=?').run(b.id);
-        return send(res, 200, { ok:true });
+        scheduleWriteBackup(); return send(res, 200, { ok:true });
       }
       if (pth === '/api/customers') {
         if (req.method === 'POST') {
           if (!b.name) return send(res, 400, { error:'Nome do cliente é obrigatório.' });
           if (b.id) { db.prepare('UPDATE customers SET name=?,phone=?,notes=? WHERE id=?').run(b.name,b.phone||'',b.notes||'',b.id);
-            return send(res, 200, { ok:true, id:b.id }); }
+            scheduleWriteBackup(); return send(res, 200, { ok:true, id:b.id }); }
           const r = db.prepare('INSERT INTO customers(name,phone,notes,active,created_at) VALUES(?,?,?,1,?)')
             .run(b.name, b.phone||'', b.notes||'', now());
-          return send(res, 200, { ok:true, id:r.lastInsertRowid });
+          scheduleWriteBackup(); return send(res, 200, { ok:true, id:r.lastInsertRowid });
         }
         const rows = db.prepare('SELECT * FROM customers WHERE active=1 ORDER BY name').all()
           .map(c => ({ ...c, balance: fiadoBalance(c.id) }));
@@ -384,14 +499,14 @@ const server = http.createServer(async (req, res) => {
         if (!b.customer_id || !(b.amount_cents > 0)) return send(res, 400, { error:'Informe cliente e valor.' });
         db.prepare('INSERT INTO fiado_payments(customer_id,amount_cents,created_at,notes) VALUES(?,?,?,?)')
           .run(b.customer_id, b.amount_cents|0, now(), b.notes||'');
-        return send(res, 200, { ok:true, balance: fiadoBalance(b.customer_id) });
+        scheduleWriteBackup(); return send(res, 200, { ok:true, balance: fiadoBalance(b.customer_id) });
       }
       if (pth === '/api/comandas') {
         if (req.method === 'POST') {
           if (!b.name) return send(res, 400, { error:'Nome da comanda é obrigatório.' });
           const r = db.prepare("INSERT INTO comandas(name,customer_id,status,created_at) VALUES(?,?,'aberta',?)")
             .run(b.name, b.customer_id||null, now());
-          return send(res, 200, { ok:true, id:r.lastInsertRowid });
+          scheduleWriteBackup(); return send(res, 200, { ok:true, id:r.lastInsertRowid });
         }
         const rows = db.prepare(`SELECT c.*, cu.name customer_name FROM comandas c
           LEFT JOIN customers cu ON cu.id=c.customer_id ORDER BY (c.status='aberta') DESC, c.id DESC LIMIT 50`).all();
@@ -409,11 +524,11 @@ const server = http.createServer(async (req, res) => {
         if (ex) db.prepare('UPDATE comanda_items SET qty=qty+? WHERE id=?').run(Math.max(1,b.qty|0||1), ex.id);
         else db.prepare('INSERT INTO comanda_items(comanda_id,product_id,name,qty,price_cents) VALUES(?,?,?,?,?)')
           .run(b.comanda_id, p.id, p.name, Math.max(1,b.qty|0||1), p.price_cents);
-        return send(res, 200, { ok:true });
+        scheduleWriteBackup(); return send(res, 200, { ok:true });
       }
       if (pth === '/api/comandas/item-remove' && req.method === 'POST') {
         db.prepare('DELETE FROM comanda_items WHERE id=?').run(b.id);
-        return send(res, 200, { ok:true });
+        scheduleWriteBackup(); return send(res, 200, { ok:true });
       }
       if (pth === '/api/comandas/close' && req.method === 'POST') {
         const c = db.prepare("SELECT * FROM comandas WHERE id=? AND status='aberta'").get(b.id);
@@ -425,12 +540,12 @@ const server = http.createServer(async (req, res) => {
             b.payment||'dinheiro', b.customer_id || c.customer_id, c.id, 'Comanda ' + c.name);
           db.prepare("UPDATE comandas SET status='fechada', closed_at=?, payment=?, total_cents=? WHERE id=?")
             .run(now(), b.payment||'dinheiro', sale.total, c.id);
-          return send(res, 200, { ok:true, total:sale.total });
+          scheduleWriteBackup(); return send(res, 200, { ok:true, total:sale.total });
         } catch (e) { return send(res, 400, { error:e.message }); }
       }
       if (pth === '/api/comandas/cancel' && req.method === 'POST') {
         db.prepare("UPDATE comandas SET status='cancelada', closed_at=? WHERE id=? AND status='aberta'").run(now(), b.id);
-        return send(res, 200, { ok:true });
+        scheduleWriteBackup(); return send(res, 200, { ok:true });
       }
       if (pth === '/api/report') {
         const days = Math.min(90, Math.max(1, +url.searchParams.get('days') || 7));
@@ -458,7 +573,7 @@ const server = http.createServer(async (req, res) => {
         const counted = b.counted_cents|0;
         const r = db.prepare('INSERT INTO cash_closings(created_at,period_start,expected_cents,counted_cents,diff_cents,notes) VALUES(?,?,?,?,?,?)')
           .run(now(), cs.periodStart, cs.expected, counted, counted - cs.expected, b.notes||'');
-        return send(res, 200, { ok:true, id:r.lastInsertRowid, expected:cs.expected, diff:counted-cs.expected });
+        scheduleWriteBackup(); return send(res, 200, { ok:true, id:r.lastInsertRowid, expected:cs.expected, diff:counted-cs.expected });
       }
       if (pth === '/api/cash/closings')
         return send(res, 200, { closings: db.prepare('SELECT * FROM cash_closings ORDER BY id DESC LIMIT 30').all() });

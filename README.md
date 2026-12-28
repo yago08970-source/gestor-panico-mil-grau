@@ -23,5 +23,40 @@ estoque com foto, vender no balcão, comandas, fiado, relatórios, fechamento de
 - `GET /api/health` mostra produtos ativos, itens em estoque (só com controle),
   `menuItems`/`noStockControl` e se o banco está no volume (sem dados financeiros).
 
-## Backup
-No app: Mais → Exportar backup (CSV) — estoque, vendas e fiado.
+## Backup (proteção contra perda de dados)
+Fiado, vendas e comandas ficam no banco SQLite do volume (`/data/gestor.db`).
+Para não perder essa memória, há três camadas:
+
+1. **Backup automático no servidor**: cópia consistente do banco inteiro
+   (`VACUUM INTO`) em `/data/backups/gestor-backup-<data-hora>-<n>.db`
+   (pasta `backups` ao lado do banco). Roda na inicialização, a cada 6 horas
+   e depois de escrita importante (venda, fiado/pagamento, comanda,
+   cadastro/edição), no máximo 1 a cada 10 minutos por esse gatilho.
+   Mantém só as **30 cópias mais recentes** e apaga as antigas dessa pasta.
+   Se o backup falhar, o servidor loga o erro e continua — nunca derruba
+   uma venda.
+2. **Baixar backup completo** (no app, logado): Mais → "Baixar backup
+   completo" baixa um arquivo `.db` restaurável com tudo (produtos, vendas,
+   comandas, fiado, clientes, senha). Guardar no celular/WhatsApp de vez em
+   quando é o que protege se o volume ou o serviço do Railway for apagado —
+   backup dentro do mesmo volume não protege contra isso.
+3. **Exportar backup (CSV)**: Mais → Exportar backup (CSV) — estoque,
+   vendas e fiado em planilha, para conferir no olho.
+
+Em Mais aparece quando foi o último backup automático e quantas cópias
+existem. O `/api/health` público mostra só `lastBackupAt` (data/hora),
+sem dado financeiro.
+
+### Como restaurar um backup (manual, sem botão no app)
+Não há botão de restaurar de propósito: clique errado apagaria o dado atual.
+Para voltar a um backup:
+1. Baixe/guarde uma cópia do estado atual primeiro (Mais → Baixar backup
+   completo), se o app ainda abrir.
+2. No Railway, pare o serviço do gestor (ou faça redeploy depois da troca).
+3. No volume `/data`, renomeie o `gestor.db` atual para
+   `gestor-antes-da-restauracao.db` (não apague) e apague `gestor.db-wal` /
+   `gestor.db-shm` se existirem.
+4. Coloque o arquivo de backup escolhido no volume com o nome `gestor.db`
+   (de `/data/backups/` ou do arquivo baixado no celular).
+5. Suba o serviço de novo e confira `/api/health` e o fiado na tela.
+   A senha volta a ser a da época do backup restaurado.
