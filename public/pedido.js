@@ -124,9 +124,12 @@ function cartTotalCents() { return cartLines().reduce((a, l) => a + l.p.price_ce
 function renderCart() {
   const lines = cartLines(), total = cartTotalCents();
   const count = lines.reduce((a, l) => a + l.qty, 0);
-  $('#cartBall').classList.toggle('hidden', !count);
+  // Bolinha do carrinho SEMPRE visível, mesmo vazia (pedido do Yago 2027-01-01)
+  $('#cartBall').classList.remove('hidden');
   $('#cartBallCount').textContent = count;
-  $('#cartBallTotal').textContent = count ? money(total) : '';
+  const ballTotal = $('#cartBallTotal');
+  ballTotal.textContent = count ? money(total) : '';
+  ballTotal.classList.toggle('hidden', !count);
   $('#cartItems').innerHTML = lines.length
     ? lines.map(({ p, qty }) => `<div class="pedido-line">
         ${p.photo ? `<img class="line-photo" src="${p.photo}" alt="">` : ''}
@@ -140,7 +143,7 @@ function renderCart() {
         <div class="line-side"><b>${money(p.price_cents * qty)}</b>
           <button type="button" class="line-remove" data-crem="${p.id}">remover</button></div>
       </div>`).join('')
-    : '<p class="empty">Seu carrinho está vazio. Toque em “Adicionar” nos produtos.</p>';
+    : '<p class="empty">Seu carrinho está vazio, toque em Adicionar nos produtos.</p>';
   $('#cartTotal').textContent = money(total);
   $('#formTotal').textContent = money(total);
   $('#goCheckout').disabled = !lines.length;

@@ -8,7 +8,7 @@
 <title>Pedido online — Adega Pânico Mil Grau</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=bipador20261228">
+<link rel="stylesheet" href="/styles.css?v=bolinha20270101">
 </head>
 <body class="pedido-body">
 <header>
@@ -37,14 +37,14 @@
 </main>
 
 <!-- Bolinha flutuante do carrinho -->
-<button id="cartBall" class="cart-ball hidden" type="button" aria-label="Abrir o carrinho">
+<button id="cartBall" class="cart-ball" type="button" aria-label="Abrir o carrinho">
   <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <circle cx="9" cy="20" r="1.6" fill="currentColor" stroke="none"></circle>
     <circle cx="17" cy="20" r="1.6" fill="currentColor" stroke="none"></circle>
     <path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.6L21 7H6"></path>
   </svg>
   <span id="cartBallCount" class="cart-ball-count">0</span>
-  <span id="cartBallTotal" class="cart-ball-total"></span>
+  <span id="cartBallTotal" class="cart-ball-total hidden"></span>
 </button>
 
 <!-- Carrinho + finalização -->
@@ -126,6 +126,6 @@
 </div>
 
 <script src="/ghost-data.js"></script>
-<script src="/pedido.js?v=bipador20261228"></script>
+<script src="/pedido.js?v=bolinha20270101"></script>
 </body>
 </html>
